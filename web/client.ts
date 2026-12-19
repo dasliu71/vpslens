@@ -11,6 +11,11 @@ export type Device = {
   Online: boolean
   CanTrace: boolean
   CanSpeed: boolean
+  Role?: string
+  Country?: string
+  Bandwidth?: string
+  AutoRenew?: boolean
+  Usage?: import('./usage').Usage
   Price: string
   Region: string
   Unavailable: string[] | null
@@ -37,6 +42,7 @@ export type Speed = {
   Down: number | null
   Up: number | null
   Loaded: number | null
+  Failure?: string
   Errors: number
   Attempts: number
 }
@@ -46,9 +52,22 @@ export type Route = {
   Family: string
   Error: string
   At: number
+  Segment?: string
+  Tail?: string
+  CN2Prefixes?: number
+  Conflict?: boolean
+  Visible?: number
+  Repeat?: number
   Confidence: string
   Path: string
-  Hops: { Address: string; MS: number | null; Carrier: string; AS: number; TTL: number }[]
+  Hops: {
+    Address: string
+    MS: number | null
+    Evidence?: string
+    Carrier: string
+    AS: number
+    TTL: number
+  }[]
 }
 export const stamp = (s: number) =>
   s
@@ -66,7 +85,7 @@ export const pathNames: Record<string, string> = {
   proxy: tr('经代理 · 自报'),
 }
 export const modeNames: Record<string, string> = {
-  quick: tr('快速检测'),
+  quick: language === 'zh' ? '仅测延迟' : 'Latency only',
   standard: tr('标准测速'),
   deep: tr('深度测速'),
 }

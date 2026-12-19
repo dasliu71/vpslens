@@ -80,7 +80,7 @@ def test():
                 page.locator('.hostcard',has_text=node).click()
                 page.locator('h1 select').select_option(label=node)
                 page.wait_for_selector('.probe .spark')
-                assert page.locator('.probe .spark').count()==4
+                assert page.locator('.probe .spark').count()==3 and page.locator('.probe',has_text='TCP').count()==1
                 assert '158.1 ms' in page.locator('.probe').first.inner_text()
                 for width in [320,375,430,390]:
                     page.set_viewport_size({'width':width,'height':844})
@@ -149,6 +149,31 @@ def test():
                 page.locator('.speedpanel .record').nth(2).wait_for(timeout=25000)
                 deep=page.request.get(base+'/api/speeds').json()[0]
                 assert deep['Attempts']==12 and deep['Up']>0 and deep['Loaded']>0,deep
+                page.locator('.bottom button',has_text='总览').click()
+                page.locator('.hostcard',has_text='开发测试').click()
+                # A reverse proxy sends the web shell on the primary measurement path.
+                page.route(base+'/measure?*',lambda route:route.fulfill(status=200,content_type='text/html',body='<html/>'))
+                def home_run(button):
+                    with page.expect_response(lambda r:r.url==base+'/api/speeds' and r.request.method=='POST',timeout=15000) as resp:
+                        button.click()
+                    assert resp.value.status==204
+                    page.locator('.local .start',has_text='开始测速').wait_for()
+                    return page.request.get(base+'/api/speeds').json()[0]
+                home=home_run(page.locator('.local .start'))
+                assert home['Up']>0 and home['Down']>0 and home['Mode']=='standard',home
+                page.route(base+'/api/measure?*upload=1048576',lambda route:route.fulfill(status=413))
+                limited=home_run(page.locator('.local .start'))
+                assert limited['Down']>0 and limited['Failure']=='up/413' and limited['Up'] is None,limited
+                assert '413' in page.locator('.local .bad').inner_text()
+                errors[:]=[e for e in errors if '413' not in e]
+                retried=home_run(page.locator('.local button',has_text='仅重试上传'))
+                assert retried['Up']>0 and retried['Down'] is None and not retried.get('Failure'),retried
+                page.locator('.local',has_text='上次下载').wait_for()
+                page.route(base+'/api/measure?*',lambda route:route.fulfill(status=404))
+                blocked=home_run(page.locator('.local .start'))
+                assert blocked['Failure']=='ping/404' and blocked['Down'] is None,blocked
+                errors[:]=[e for e in errors if '404' not in e]
+                print('PASS homepage throughput, proxy fallback, HTTP 413 partial success, smaller upload retry, HTTP 404')
                 page.locator('.bottom button',has_text='设置').click()
                 page.get_by_text('退出登录').click()
                 page.wait_for_selector('.access')

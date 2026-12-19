@@ -49,7 +49,10 @@ export function sample(path: string) {
     Online: true,
     Live: metrics,
     Price: '$6/mo',
-    Region: 'Lab',
+    Region: cn ? '演示节点' : 'Lab',
+    Role: cn ? '主力' : 'Primary',
+    Bandwidth: '1 Gbps',
+    Country: 'US',
     Info: {
       Arch: 'amd64',
       Cores: 2,
@@ -57,7 +60,7 @@ export function sample(path: string) {
       Kernel: '6.x',
       RAM: 2147483648,
       Disk: 64000000000,
-      TraceCount: 2,
+      TraceCount: 3,
     },
     CanSpeed: false,
     CanTrace: false,
@@ -88,15 +91,16 @@ export function sample(path: string) {
         },
       }
     case '/api/routes':
-      return labels.slice(0, 2).map((Label, i) => ({
+      return labels.slice(0, 3).map((Label, i) => ({
         Label,
         Family: 'IPv4',
         At: now - 3600,
-        Reached: true,
+        Reached: i !== 1,
         Confidence: '有限',
-        Path: i ? 'AS64497' : 'AS64496',
+        Path: ['AS64496', 'AS64497', 'AS64498'][i],
+        Visible: 2,
         Hops: [
-          { TTL: 1, Address: '192.0.2.0/24', MS: 2.3 },
+          { TTL: 1, AS: 64496 + i, Address: '192.0.2.0/24', MS: 2.3 },
           { TTL: 2, Address: '198.51.100.0/24', MS: i ? 76 : 42, AS: 64496 + i },
         ],
       }))

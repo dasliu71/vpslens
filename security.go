@@ -119,6 +119,7 @@ func keyFile(path string) (string, error) {
 }
 func schema(db *sql.DB) error {
 	_, e := db.Exec(`
+ CREATE TABLE IF NOT EXISTS calibration(node TEXT PRIMARY KEY,start INTEGER,mode TEXT,body BLOB);
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS traces(node TEXT, label TEXT, stamp INTEGER, signature TEXT, payload TEXT, PRIMARY KEY(node,label,stamp));
  CREATE TABLE IF NOT EXISTS events(node TEXT, label TEXT, start INTEGER, stop INTEGER DEFAULT 0,PRIMARY KEY(node,label,start));
@@ -203,7 +204,7 @@ func (s *server) gate(next http.Handler) http.Handler {
 		w.Header().Set("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
 		w.Header().Set("Cache-Control", "private, no-store, no-transform")
 		path := r.URL.Path
-		if path == "/measure" {
+		if path == "/measure" || path == "/api/measure" {
 			s.meter.serve(w, r, s.admin, s.cfg)
 			return
 		}

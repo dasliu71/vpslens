@@ -8,6 +8,7 @@ The distribution has no analytics client, registration service, automatic update
 | TCP and ICMP | The configured endpoint sees a connection or echo request and the source address. Hostnames may cause DNS queries | Only after configuration |
 | Route diagnostics | UDP packets go to configured addresses. The embedded ASN lookup has no API call | Startup and scheduled or manual runs when enabled |
 | Agent | The configured hub receives host details, metrics, labels, endpoint digests and masked route information over HTTPS | When enrolled |
+| Calibration | One provider reading and local baseline per hub node stay in SQLite and are visible to authenticated users until replaced or removed. Only matching billing periods and directions use them | Manual entry |
 | Speed tests | The browser contacts the selected endpoint. The hub stores results, user-selected labels and time | On request |
 | Offline demo | No backend. Browser preferences may be saved locally | When opened |
 
@@ -19,6 +20,6 @@ Minutes persist for 90 days, hours for two years and daily aggregates indefinite
 
 默认没有遥测、注册、自动更新检查、远程命令或预置网络目标。主机指标保存在本地。启用探测后，目标会看到源地址，域名解析也会留下请求。回程识别使用离线 ASN 表，逐跳地址在保存及 Agent 上报前按 IPv4 /24、IPv6 /48 截断，私网跳点地址省略。掩码无法保证匿名。
 
-面板登录后能看到所有已接入节点的系统信息、标签、指标、套餐和历史。Agent 通过 HTTPS 向指定主机发送数据，主机可见其连接地址及用于比较目标的摘要。手动测速会传输数据并保存结果。反向代理、日志和备份也可能保留信息。请用中性名称，妥善管理磁盘和备份。应用自身没有提供磁盘加密。
+面板登录后能看到所有已接入节点的系统信息、标签、指标、套餐和历史。Agent 通过 HTTPS 向指定主机发送数据，主机可见其连接地址及用于比较目标的摘要。手动校准的读数与本地基线保存在 SQLite，登录后可查看当前账期适用的记录，旧值会保留至覆盖或清除。手动测速会传输数据并保存结果和失败阶段。反向代理、日志和备份也可能保留信息。请用中性名称，妥善管理磁盘和备份。应用自身没有提供磁盘加密。
 
 分钟样本保留 90 天，小时聚合保留两年，日聚合长期保存，回程、测速和已结束事件保留 90 天。退出会话立即撤销，停用服务会保留已有数据。发布问题时仅使用合成示例。

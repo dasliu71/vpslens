@@ -37,6 +37,7 @@ func (m *meter) serve(w http.ResponseWriter, r *http.Request, key string, c Conf
 		w.Header().Set("Access-Control-Allow-Methods", "POST")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Measure")
 		w.Header().Set("Access-Control-Max-Age", "300")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Received-Bytes")
 		w.Header().Set("Vary", "Origin")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(204)
@@ -56,7 +57,18 @@ func (m *meter) serve(w http.ResponseWriter, r *http.Request, key string, c Conf
 		return
 	}
 	n, e := strconv.ParseInt(r.URL.Query().Get("bytes"), 10, 64)
-	if e != nil || n < 0 || n > 8<<20 || r.ContentLength < 0 || r.ContentLength > 2<<20 || n > 0 && r.ContentLength != 0 {
+	// Tunnels can forward uploads with chunked encoding. Reserve the declared
+	// size before reading, enforce the cap and verify the exact byte count.
+	length := r.ContentLength
+	if rawSize := r.URL.Query().Get("upload"); rawSize != "" {
+		want, err := strconv.ParseInt(rawSize, 10, 64)
+		if err != nil || want < 0 || (length >= 0 && want != length) {
+			w.WriteHeader(400)
+			return
+		}
+		length = want
+	}
+	if e != nil || n < 0 || n > 8<<20 || length < 0 || length > 2<<20 || n > 0 && length != 0 {
 		w.WriteHeader(400)
 		return
 	}
@@ -70,7 +82,7 @@ func (m *meter) serve(w http.ResponseWriter, r *http.Request, key string, c Conf
 		m.requests = 0
 		m.reset = now + 3600
 	}
-	total := r.ContentLength + n
+	total := length + n
 	if m.used+total > maxBytes<<20 || m.active >= 3 || m.requests >= 600 {
 		m.mu.Unlock()
 		w.WriteHeader(429)
@@ -81,13 +93,14 @@ func (m *meter) serve(w http.ResponseWriter, r *http.Request, key string, c Conf
 	m.requests++
 	m.mu.Unlock()
 	defer func() { m.mu.Lock(); m.active--; m.mu.Unlock() }()
-	if r.ContentLength > 0 {
-		size, e := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, 2<<20))
-		if e != nil || size != r.ContentLength {
+	if length > 0 || r.ContentLength < 0 {
+		size, e := io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, length))
+		if e != nil || size != length {
 			w.WriteHeader(400)
 			return
 		}
 	}
+	w.Header().Set("X-Received-Bytes", strconv.FormatInt(length, 10))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
 	if n > 0 {
@@ -126,6 +139,7 @@ func (s *server) sessionTicket(w http.ResponseWriter, r *http.Request) {
 }
 
 type Speed struct {
+	Failure                           string `json:",omitempty"`
 	Node, Network, Path, Mode, Batch  string
 	At                                int64
 	Latency, Jitter, Down, Up, Loaded *float64
@@ -133,6 +147,12 @@ type Speed struct {
 }
 
 func (b Speed) valid() bool {
+	if b.Failure != "" {
+		phase, reason, _ := strings.Cut(b.Failure, "/")
+		if (phase != "ping" && phase != "down" && phase != "up") || !validFailure(reason) {
+			return false
+		}
+	}
 	if !label.MatchString(b.Network) || !label.MatchString(b.Batch) || (b.Path != "unknown" && b.Path != "direct" && b.Path != "proxy") ||
 		(b.Mode != "quick" && b.Mode != "standard" && b.Mode != "deep") || b.Attempts < 1 || b.Attempts > 50 || b.Errors < 0 || b.Errors > b.Attempts {
 		return false
@@ -175,4 +195,13 @@ func (s *server) speedAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jsonOut(w, list)
+}
+
+func validFailure(s string) bool {
+	switch s {
+	case "timeout", "network", "length", "route", "abort":
+		return true
+	}
+	n, e := strconv.Atoi(s)
+	return e == nil && n >= 400 && n < 600 && len(s) == 3
 }

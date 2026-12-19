@@ -29,7 +29,7 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-const version = "1.0.0-rc.1"
+const version = "6.1.0"
 
 type Config struct {
 	Options
@@ -91,16 +91,23 @@ func (c Config) validate() error {
 }
 
 type Node struct {
-	Name                string
-	At, Checked, Uptime int64
-	Live, Probes        Values
-	Online              bool
-	Unavailable         []string
-	Info                HostInfo
-	CanSpeed, CanTrace  bool
-	Price, Region       string
+	Usage                    *Usage `json:",omitempty"`
+	Bandwidth, Role, Country string
+	AutoRenew                bool
+	pending                  Values
+	pendingSince, committed  int64
+	Name                     string
+	At, Checked, Uptime      int64
+	Live, Probes             Values
+	Online                   bool
+	Unavailable              []string
+	Info                     HostInfo
+	CanSpeed, CanTrace       bool
+	Price, Region            string
 }
 type server struct {
+	usageCache            Usage
+	usageEnd, usageCommit int64
 	control
 	db    *sql.DB
 	cfg   Config
@@ -185,6 +192,10 @@ func (s *server) accept(id string, r Report) error {
 			return e
 		}
 	}
+	n.pending, n.pendingSince = r.pending, r.pendingSince
+	if len(r.Minute) > 0 {
+		n.committed = r.At
+	}
 	n.Info = r.Info
 	n.Uptime = r.Uptime
 	n.Live = r.Live
@@ -201,7 +212,13 @@ func (s *server) list(now int64) []Node {
 		n.CanSpeed = n.Name == s.cfg.Name || s.cfg.SpeedOrigins[n.Name] != ""
 		n.CanTrace = n.Info.TraceCount > 0
 		n.Price = s.cfg.Plans[n.Name].Price
-		n.Region = s.cfg.Plans[n.Name].Region
+		plan := s.cfg.Plans[n.Name]
+		n.Region, n.Bandwidth, n.Role, n.Country, n.AutoRenew = plan.Region, plan.Bandwidth, plan.Role, plan.Country, plan.AutoRenew
+		if n.Name == s.cfg.Name {
+			if u, e := s.liveUsage(n, now); e == nil {
+				n.Usage = &u
+			}
+		}
 		out = append(out, n)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -289,6 +306,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/routes", s.routeAPI)
 	mux.HandleFunc("POST /api/routes", s.routeAPI)
 	mux.HandleFunc("GET /api/overview", s.home)
+	mux.HandleFunc("POST /api/calibrate", s.calibrate)
 	mux.HandleFunc("GET /api/live", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, publicNodes(s.list(time.Now().Unix()))) })
 	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

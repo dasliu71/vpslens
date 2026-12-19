@@ -6,7 +6,7 @@
 
 Check `uname -sm` and verify the selected release archive against its SHA256SUMS. A checksum from the same source detects transfer errors but does not prove publisher identity. In a private directory, run `./vpslens check` for a read-only check of installation paths, network interfaces and metrics. Try `./vpslens` as a regular user. It creates vpslens.db and vpslens.db.key in the working directory. The hub listens on 127.0.0.1:18765. Use -port for another unprivileged local port or -db for a different database path. The key follows the database path with a .key suffix.
 
-Open the dashboard and use the generated key from a private terminal. Remembered sessions last up to 30 days. Other sessions expire after 12 hours or when the browser drops the cookie. Sign out to revoke the session. The first traffic sample needs about one minute. Stop with Ctrl+C.
+Open the dashboard and use the generated key from a private terminal. Remembered sessions last up to 30 days. Other sessions expire after 12 hours or when the browser drops the cookie. Sign out to revoke the session. Rates appear after about five seconds and the first historical traffic sample after about a minute. Stop with Ctrl+C.
 
 ## Remote access
 
@@ -58,10 +58,18 @@ The example below opts into a TCP check of the local dashboard. All plan values 
 
 - Name is the history identifier. Interface defaults to the sum of non-loopback interfaces, which may double count bridges. Set the real egress interface. Root filesystem use and host counters can differ from container limits.
 - Targets maps names to TCP host:port pairs. ICMP maps names to public IP literals. Up to 12 combined. A host that cannot open a ping socket is marked unavailable. Do not run as root to suppress this indication. TCP checks establish a connection and close it without an application handshake.
-- Returns maps up to six unique names to authorized public IPv4 or IPv6 addresses. Runs at startup and at 00, 06, 12, 18 and 21 UTC+8. Manual requests have a five-minute cooldown. UDP port 33434, up to 32 hops, Linux error queue. Asterisks indicate no reply. The offline ASN lookup cannot certify a route product, city or reverse direction. The latest 60 traces per node are returned. Stable changes require three matching completed routes on each side of a change.
+- Returns maps up to six unique names to authorized public IPv4 or IPv6 addresses. Runs at startup and at 00, 06, 12, 18 and 21 UTC+8. Manual requests have a five-minute cooldown. UDP port 33434, up to 32 hops, Linux error queue. Up to four unanswered hops per destination get one extra attempt each. Asterisks indicate no reply. The offline ASN lookup cannot certify a route product, city or reverse direction. The latest 60 traces per node are returned. Stable changes require three matching completed routes on each side of a change.
 - Plans uses node names. Mode is both, tx or rx. LimitGB uses decimal GB. ResetDay is 1–31 with month-end clamping. UTCOffsetMinutes defaults to 480. Price and Region are free text. ExpiresOn uses YYYY-MM-DD. AutoRenew advances the displayed date by calendar months only. No payment is made. Billing estimates exclude unobserved periods.
 - AlertPercent defaults to 90 for three consecutive minute samples. Events are displayed in the dashboard. Quick sends five small requests. Standard adds 5 MiB and Deep uses 30 MiB per node plus overhead. HourlyMiB defaults to 128 per process window. Restart resets this allowance. Speed test paths and network labels are supplied by the operator.
 - With two or more nodes the fleet view appears. Compare 24 hours, 7 days or 30 days. Peak hours are 20:00–23:00 UTC+8. Probe ranking needs matching current endpoints, at least 80% coverage and 30 successes. Change names if addresses change. Equal DNS names can resolve differently.
+
+## Using the dashboard
+
+**Monthly traffic** · On the hub, tap the usage row and enter the current provider total in decimal GB. The estimate adds only subsequent interface bytes to that reading. Directional totals still show local counters. The estimate updates every five seconds, rounded to two decimals. It stops applying on a new period or different billing mode. Recalibrate after a gap, interface change or delayed provider update. Remove calibration to return to interface totals. No provider credentials or automated billing requests are needed. Optional plan fields include `"Country":"US"`, `"Bandwidth":"500 Mbps"` and `"Role":"Primary"`. Use an uppercase two-letter country code.
+
+**Routes** · Expand a row for masked hops, visible segments and recent evidence. The destination does not establish transit. AS4134 alone cannot establish a 163 segment. A question mark signals prefix evidence only. Downstream carriers and distinct 59.43 subnets are shown separately. Subnet counts cannot distinguish GIA from GT. Conflicts are flagged per hop. Repetition counts completed traces with matching visible segments. Uncertain matches cannot trigger change events. Use a new label when changing destinations.
+
+**Local test** · Stay in the foreground. One tap sends five small requests, downloads 4 MiB and uploads 1 MiB. Details offers latency-only and deep modes. Measurements include any proxies, tunnels and CDNs. Forward /api/ticket, /api/speeds, /measure and /api/measure with query, body, X-Measure and the X-Received-Bytes response header intact. The hub tries the alternate path on an initial HTML response, 404, 405 or network error. If upload fails, keep the download and retry with 512 KiB. Check access rules, proxy size limits, clocks and hourly budgets. Copy diagnostics omits hostnames, credentials and addresses. Upgrade remote agents with the hub.
 
 ## Agent enrollment
 

@@ -185,6 +185,8 @@ func hostInfo(c Config) HostInfo {
 }
 
 type Report struct {
+	pending              Values
+	pendingSince         int64
 	Info                 HostInfo
 	Unavailable          []string
 	Trace                *Trace
@@ -258,6 +260,10 @@ func collect(ctx context.Context, c Config, send func(Report) error) {
 					due += 60
 				}
 				rep.Probes, rep.Unavailable = allProbes(ctx, c)
+			}
+			if c.Endpoint == "" && cur.at.After(base.at) {
+				rep.pending = metrics(base, cur, true)
+				rep.pendingSince = base.at.Unix()
 			}
 			if err := send(rep); err != nil {
 				log.Print("sample delivery or storage failed; check clock, configuration and local storage")

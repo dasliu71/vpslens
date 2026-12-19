@@ -6,14 +6,14 @@
 
 <img src="docs/en.png" alt="Demo server with 24-hour network charts and traffic allowance" width="31%"> <img src="docs/en-history.png" alt="Probe history and raw-sample percentiles" width="31%"> <img src="docs/en-dark.png" alt="Dark appearance on mobile" width="31%">
 
-*Simulated data. Release candidate for community testing. Keep your current monitoring in place while evaluating.*
+*VPSLens 6.1 · Simulated data. See the [change log](CHANGELOG.md) before upgrading.*
 
 ## What can I learn?
 
 - **Is my VPS busy or is the network slow?** See CPU, RAM, disk and transfer rates every five seconds. Add your own TCP or ICMP destinations for one-minute checks. The 24-hour view separates timeouts from missing data.
 - **Is that spike unusual?** Compare the latest reading with 7-day and 30-day P95 calculated from successful minute samples. Check failures separately. Expand a server-side route to see masked hops and offline ASN attribution.
-- **Will I run out of traffic?** Choose reset day and billing direction. Forecasts wait for at least a day of history and 98% coverage.
-- **Which server works best from here?** Run browser tests on demand. Compare matching probes and test batches across nodes. HTTP results include any proxy or CDN in your path.
+- **Will I run out of traffic?** Choose reset day and billing direction. On the hub, enter the current provider total once to include usage before installation. Live interface deltas update the estimate every five seconds. Forecasts wait for at least a day of history and 98% coverage.
+- **Which server works best from here?** Tap Start test for a 5 MiB browser test. Retain partial results and retry a failed upload separately. Compare matching probes and test batches across nodes. HTTP results include any proxy or CDN in your path.
 
 No account signup, analytics or remote shell. SQLite, web assets and ASN data are embedded. Network probes are off until configured. A hub outage takes its dashboard offline.
 

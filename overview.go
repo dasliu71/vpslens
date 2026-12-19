@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -11,16 +12,20 @@ import (
 // Per-node metadata belongs on the main server only. Empty plan = measured
 // calendar-month traffic with no invented allowance, reset or due date.
 type Plan struct {
-	AutoRenew        bool
-	Price, Region    string
-	LimitGB          float64
-	ResetDay         int
-	UTCOffsetMinutes *int
-	ExpiresOn        string
-	Mode             string
+	Bandwidth, Role, Country string
+	AutoRenew                bool
+	Price, Region            string
+	LimitGB                  float64
+	ResetDay                 int
+	UTCOffsetMinutes         *int
+	ExpiresOn                string
+	Mode                     string
 }
 
 func (p Plan) validate() error {
+	if len(p.Bandwidth) > 40 || len(p.Role) > 32 || (p.Country != "" && (len(p.Country) != 2 || p.Country[0] < 'A' || p.Country[0] > 'Z' || p.Country[1] < 'A' || p.Country[1] > 'Z')) {
+		return fmt.Errorf("invalid display fields")
+	}
 	if len(p.Price) > 64 || len(p.Region) > 96 || p.ResetDay < 0 || p.ResetDay > 31 || p.LimitGB < 0 || p.LimitGB > 1e9 ||
 		(p.UTCOffsetMinutes != nil && (*p.UTCOffsetMinutes < -720 || *p.UTCOffsetMinutes > 840)) ||
 		(p.Mode != "" && p.Mode != "both" && p.Mode != "tx" && p.Mode != "rx") {
@@ -34,6 +39,9 @@ func (p Plan) validate() error {
 }
 
 type Usage struct {
+	Gap                              bool `json:",omitempty"`
+	Measured                         float64
+	Calibration                      *Calibration `json:",omitempty"`
 	From, Until                      int64
 	ResetDay                         int
 	Offset                           int
@@ -122,6 +130,18 @@ func usage(db *sql.DB, id string, p Plan, end int64) (Usage, error) {
 		if u.Limit > 0 && end-recent >= day && u.Minutes*100 >= u.Expected*98 {
 			u.Forecast = number(sum + rate*float64(u.Until-end)/float64(end-recent))
 		}
+	}
+	u.Measured = sum
+	var data []byte
+	err := db.QueryRow("SELECT body FROM calibration WHERE node=? AND start=? AND mode=?", id, u.From, u.Mode).Scan(&data)
+	if err == nil {
+		var c Calibration
+		if e := json.Unmarshal(data, &c); e != nil {
+			return u, e
+		}
+		u.apply(&c)
+	} else if err != sql.ErrNoRows {
+		return u, err
 	}
 	return u, nil
 }

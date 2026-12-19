@@ -992,3 +992,346 @@ html[lang='en'] .speedpanel select {
   font-size: 10px;
   letter-spacing: 0;
 }
+
+/* Compact single-node overview */
+main:not(.access) {
+  padding: max(9px, env(safe-area-inset-top)) 12px max(26px, env(safe-area-inset-bottom));
+}
+main.multi {
+  padding-bottom: 100px;
+}
+header {
+  padding-bottom: 6px;
+  gap: 5px;
+}
+header .logo {
+  font-size: 19px;
+  gap: 6px;
+}
+header .logo img {
+  width: 27px;
+  height: 27px;
+}
+.updated {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+}
+.updated i {
+  width: 7px;
+  height: 7px;
+}
+header .updated + .eventsbtn {
+  margin-left: 3px;
+}
+.grid section {
+  padding: 13px 16px;
+  border-radius: 19px;
+  margin-bottom: 10px;
+}
+.grid h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+}
+.grid h2 svg,
+.blue {
+  color: var(--accent);
+}
+.grid .live {
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--accent) 7%, var(--paper)),
+    var(--paper) 76%
+  );
+  border: 1px solid color-mix(in srgb, var(--accent) 21%, var(--paper));
+}
+.live h1 {
+  font-size: 18px;
+  letter-spacing: -0.45px;
+  gap: 6px;
+}
+.live .titlebar,
+.live .amount61,
+.live .sources {
+  padding: 0;
+  flex-wrap: wrap;
+}
+.live .titlebar h1 {
+  flex: 1;
+}
+.meta {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 0;
+  margin: 6px 0 12px;
+  color: var(--muted);
+}
+.meta span + span:before {
+  content: ' ';
+  border-left: 1px solid var(--line);
+  padding: 0 4px;
+  margin-left: 8px;
+}
+.live .flow {
+  min-height: 0;
+}
+.live .amount61 {
+  font-size: 12px;
+  gap: 3px;
+  line-height: 20px;
+}
+.live .amount61 div b {
+  color: var(--fg);
+  margin-right: 4px;
+}
+.live strong {
+  font-size: 16px;
+  letter-spacing: -0.4px;
+}
+.live progress {
+  height: 6px;
+  margin: 6px 0;
+}
+.live .sources {
+  gap: 3px;
+  color: var(--muted);
+}
+.live .sources small {
+  font-size: 11px;
+}
+.live .metrics {
+  border-top: 1px solid var(--line);
+  margin: 11px -4px 0;
+  padding-top: 9px;
+  grid-template-columns: 1fr 1.05fr 1.05fr 1.3fr 1.3fr;
+}
+.live .metrics button {
+  min-height: 42px;
+  padding: 2px 0;
+  gap: 5px;
+  justify-content: center;
+  min-width: 0;
+  border-radius: 0;
+}
+.live .metrics span {
+  font-size: 11px;
+}
+.live .metrics b {
+  font-size: clamp(12px, 3.5vw, 16px);
+  letter-spacing: -0.5px;
+  white-space: normal;
+}
+.live .metrics em {
+  font-size: 10px;
+  margin-left: 1px;
+  white-space: nowrap;
+  display: inline-block;
+  color: inherit;
+}
+.network .row,
+.statusline {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.network .row small {
+  font-size: 10.5px;
+}
+.network .legend,
+.network .probe {
+  grid-template-columns: 24% 29% 28% 19%;
+  min-width: 0;
+}
+.network .legend {
+  margin-top: 9px;
+}
+.network .legend span:nth-child(3) {
+  text-align: right;
+}
+.network .legend span:last-child {
+  padding: 0;
+}
+.network .probe {
+  min-height: 42px;
+  font-size: 13px;
+}
+.probe > small {
+  text-align: center;
+  font-size: 11px;
+}
+.network .probe b {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.probe .spark {
+  width: 95%;
+  margin: auto;
+  height: 26px;
+}
+.probe:nth-of-type(3n + 2) .spark {
+  color: #099683;
+}
+.probe:nth-of-type(3n + 3) .spark {
+  color: #866de7;
+}
+.grid .network,
+.grid .routes {
+  padding-bottom: 8px;
+}
+.pill,
+.probe .pill {
+  background: #0fb6831c;
+  color: light-dark(#08775b, #73dfba);
+  border-radius: 7px;
+  font-size: 11px;
+  display: inline-flex;
+  justify-content: center;
+  justify-self: end;
+  padding: 3px 6px;
+  font-weight: 550;
+  min-width: 40px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pill.quiet,
+.probe .pill.muted {
+  background: var(--line);
+  color: var(--muted);
+}
+.pill.abnormal,
+.probe .pill.abnormal {
+  background: var(--tint);
+  color: var(--amber);
+}
+.routes details {
+  margin: 0;
+  padding: 0;
+}
+.routes details:first-of-type {
+  border: 0;
+}
+.routes summary {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(21%, 1fr) minmax(0, 1.65fr) auto 8px;
+  gap: 6px;
+  min-height: 42px;
+}
+.routes summary b {
+  color: var(--fg);
+  font-weight: 500;
+  text-align: left;
+}
+.routes summary span:nth-child(2) {
+  font-size: 12px;
+  text-align: right;
+  color: var(--muted);
+}
+.routes summary span:last-child {
+  color: var(--muted);
+}
+.local .start {
+  background: #1467e5;
+  border-radius: 22px;
+  color: white;
+  font-weight: 600;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.local .start:disabled {
+  opacity: 0.55;
+}
+.local .triplet {
+  gap: 0;
+  text-align: center;
+  margin: 11px 0;
+}
+.local .triplet > div + div {
+  border-left: 1px solid var(--line);
+}
+.local .triplet b {
+  font-size: 22px;
+  letter-spacing: -0.6px;
+}
+.local .triplet > div:nth-child(2) b {
+  color: var(--accent);
+}
+.local .triplet > div:nth-child(3) b {
+  color: light-dark(#047962, #5ddabc);
+}
+.statusline small {
+  font-size: 11px;
+  flex: 1;
+}
+.statusline button {
+  min-height: 25px;
+}
+.cal input {
+  min-width: 0;
+  flex: 1;
+  padding: 10px;
+  font-size: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--track);
+  color: inherit;
+}
+.cal .primary {
+  width: auto;
+  padding: 10px 16px;
+}
+@media (max-width: 365px) {
+  .grid section {
+    padding-inline: 11px;
+  }
+  .grid h2 {
+    font-size: 14px;
+  }
+  .network .row small {
+    display: none;
+  }
+  .live .metrics em {
+    font-size: 9px;
+  }
+  .network .probe,
+  .network .probe b {
+    font-size: 12px;
+  }
+  .probe .pill {
+    font-size: 10px;
+    padding: 3px;
+    min-width: 34px;
+  }
+  header .logo {
+    font-size: 16px;
+  }
+  header .logo img {
+    width: 22px;
+    height: 22px;
+  }
+  header .updated {
+    font-size: 10px;
+  }
+}
+@media (min-width: 840px) {
+  .grid .network {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .grid .local {
+    grid-column: 2;
+    grid-row: 2/4;
+  }
+  .grid .routes {
+    grid-column: 1;
+    grid-row: 2/4;
+  }
+  .grid section {
+    margin: 0;
+  }
+}

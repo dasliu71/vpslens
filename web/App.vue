@@ -17,7 +17,6 @@ const initializing = ref(true),
 const page = ref('single'),
   events = ref<Incident[]>([]),
   speeds = ref<Speed[]>([])
-const latest = computed(() => speeds.value.find((s) => s.Node === name.value))
 const active = computed(() =>
   events.value.filter((e) => !e.Stop && (page.value !== 'single' || e.Node === name.value)),
 )
@@ -89,21 +88,8 @@ type Mini = {
   Failed: number
   Streak: number
 }
-type Usage = {
-  From: number
-  Until: number
-  ResetDay: number
-  Offset: number
-  Mode: string
-  ExpiryDays: number | null
-  Upload: Value
-  Download: Value
-  Used: Value
-  Forecast: Value
-  Limit: number
-  Minutes: number
-  Expected: number
-}
+import type { Usage } from './usage'
+import { t } from './measure'
 type Overview = { From: number; To: number; Step: number; Series: Record<string, Mini>; Usage: Usage }
 type ProbeStats = {
   Attempts: number
@@ -177,7 +163,7 @@ function show(v: Value, k = key.value) {
   if (v == null) return '—'
   if (k === 'rx' || k === 'tx') return bytes(v, true)
   if (k.includes('/')) return v.toFixed(v < 1 ? 2 : 1) + ' ms'
-  return v.toFixed(1) + '%'
+  return Number(v.toFixed(2)) + '%'
 }
 let seq = 0,
   busy = false
@@ -230,7 +216,57 @@ const mode = ref(''),
   theme = ref('auto')
 let homeSeq = 0
 const series = computed(() => overview.value?.Series ?? {})
-const u = computed(() => overview.value?.Usage)
+const u = computed(() => current.value?.Usage ?? overview.value?.Usage)
+const partial = computed(
+  () => u.value && (u.value.Calibration ? u.value.Gap : u.value.Minutes < u.value.Expected),
+)
+const amount = ref(''),
+  note = ref(''),
+  saving = ref(false)
+async function calibrate(clear = false) {
+  if (saving.value || !u.value || demo) return
+  const gb = Number(amount.value.trim())
+  if (!clear && (!amount.value.trim() || !Number.isFinite(gb) || gb < 0 || gb > 1e9)) {
+    note.value = t('请输入非负 GB 数值', 'Enter a non-negative GB value')
+    return
+  }
+  saving.value = true
+  const id = name.value
+  try {
+    await api('/api/calibrate?node=' + encodeURIComponent(id), {
+      From: u.value.From,
+      ...(clear ? { Clear: true } : { GB: gb }),
+    })
+    if (id !== name.value) return
+    amount.value = ''
+    note.value = clear
+      ? t('已清除校准值', 'Calibration removed')
+      : t('已校准，后续用量为估算', 'Saved. Subsequent totals are estimates.')
+    await Promise.all([live(), home()])
+  } catch {
+    note.value = t(
+      '校准失败，请检查网卡、账期与在线状态',
+      'Check the interface, billing period and online status.',
+    )
+  } finally {
+    saving.value = false
+  }
+}
+function failure(k: string) {
+  const a = series.value[k]
+  return a?.Attempts ? Number(((100 * a.Failed) / a.Attempts).toFixed(2)) + '%' : '—'
+}
+function isPort(k: string) {
+  return k.startsWith('tcp/') && /本机|本地|local|port|端口|443/i.test(k)
+}
+const flag = computed(() =>
+  /^[A-Z]{2}$/.test(current.value?.Country ?? '')
+    ? Array.from(current.value!.Country!)
+        .map((c) => String.fromCodePoint(127397 + c.charCodeAt(0)))
+        .join('')
+    : '',
+)
+
 const pct = computed(() =>
   u.value?.Limit && u.value.Used != null ? (u.value.Used / u.value.Limit) * 100 : null,
 )
@@ -294,7 +330,7 @@ const warning = computed(() => {
       )
       .join(' · ')
   if ((pct.value ?? 0) >= 100) return tr('已采集流量达到或超过套餐额度')
-  if (risk.value) return tr('按近期用量估算，本周期流量可能超额')
+  if (risk.value) return t('按近期用量估算，本月流量可能超额', 'Projected to exceed allowance')
   if (overviewError.value) return tr('历史数据读取失败，正在重试')
   return ''
 })
@@ -306,7 +342,7 @@ function traffic(v: Value) {
     v /= 1000
     i++
   }
-  return Number(v.toFixed(v >= 100 ? 1 : 2)) + ' ' + unit[i]
+  return Number(v.toFixed(2)) + ' ' + unit[i]
 }
 function date(t: number) {
   const d = new Date((t + (u.value?.Offset ?? 480) * 60) * 1000)
@@ -332,6 +368,8 @@ async function home() {
   }
 }
 function open(kind: string, k = '') {
+  note.value = ''
+  amount.value = ''
   mode.value = kind
   range.value = '24h'
   key.value = k
@@ -453,6 +491,10 @@ const detail = computed(() => hist.value?.Probe)
           language === 'zh' ? '演示数据' : 'Demo'
         }}</small>
       </div>
+      <small class="updated" v-if="page === 'single' && current"
+        ><i :class="{ off: !isUp }"></i
+        >{{ isUp ? when(current.At) + tr(' 更新') : tr('数据已过期') }}</small
+      >
       <button class="eventsbtn" @click="open('events')" :aria-label="tr('事件记录')">
         {{ tr('事件') }}{{ active.length ? ' · ' + active.length : '' }}
       </button>
@@ -492,27 +534,79 @@ const detail = computed(() => hist.value?.Probe)
       </button>
       <div class="grid">
         <section class="live">
-          <div class="row">
+          <div class="row titlebar">
             <h1>
-              <i :class="{ off: !isUp }" :aria-label="isUp ? tr('在线') : tr('未连接')"></i>
+              <span v-if="flag" class="flag">{{ flag }}</span>
               <select v-if="nodes.length > 1" :aria-label="tr('切换服务器')" v-model="name">
                 <option v-for="n in nodes" :key="n.Name">{{ n.Name }}</option>
               </select>
               <button v-else @click="open('info')">
-                {{ name || tr('等待连接') }} <span class="arrow">›</span>
+                {{ [current?.Region, name].filter(Boolean).join(' ') || tr('等待连接') }}
               </button>
             </h1>
-            <small>{{
-              isUp
-                ? when(current?.At ?? 0) + tr(' 更新')
-                : current?.At
-                  ? tr('数据已过期')
-                  : tr('等待采集')
-            }}</small>
+            <button v-if="nodes.length > 1 || current?.Role" @click="open('info')" class="pill">
+              {{ current?.Role || tr('主机信息 ›') }}
+            </button>
           </div>
-          <button v-if="nodes.length > 1" class="link" @click="open('info')">
-            {{ tr('主机信息 ›') }}
-          </button>
+          <div class="meta" :class="{ bad: overdue != null && overdue <= 3 }">
+            <span
+              v-for="x in [
+                current?.Price,
+                current?.Bandwidth,
+                expiry,
+                expiry
+                  ? current?.AutoRenew
+                    ? t('按月顺延', 'Rolling date')
+                    : t('手动续费', 'Manual renewal')
+                  : '',
+              ].filter(Boolean)"
+              :key="x"
+              >{{ x }}</span
+            >
+            <span v-if="!current?.Price && !expiry && duration">{{ tr('已运行 ') }}{{ duration }}</span>
+          </div>
+          <div class="flow">
+            <button @click="open('usage')" class="wide">
+              <div class="row amount61">
+                <div>
+                  <b>{{ tr('本月流量') }}</b> <strong>{{ traffic(u?.Used) }}</strong><small
+                    v-if="u?.Limit"
+                  >
+                    / {{ traffic(u.Limit) }}</small
+                  >
+                </div>
+                <span v-if="pct != null && !partial" :class="{ bad: pct >= 90 || risk }"
+                  >{{ tr('剩余 ') }}<b>{{ Number(Math.max(0, 100 - pct).toFixed(2)) }}%</b> ›</span
+                >
+                <span class="blue" v-else>{{ t('详情', 'Details') }} ›</span>
+              </div>
+              <progress
+                v-if="pct != null"
+                :value="Math.min(100, pct)"
+                max="100"
+                :class="{ warn: risk || pct >= 90, critical: pct >= 100 }"
+                :aria-label="tr('本月流量')"
+              ></progress>
+              <div class="row sources" v-if="u">
+                <small v-if="u.Calibration"
+                  >{{
+                    u.Gap ? t('采集中断过，请重新校准', 'Gap · recalibrate') : t('校准估算', 'Estimate')
+                  }}
+                  · {{ stamp(u.Calibration.At) }}</small
+                >
+                <small v-else>{{
+                  partial ? t('仅已采集时段', 'Partial records') : t('网卡统计', 'Interface')
+                }}</small>
+                <small
+                  ><template v-if="!partial && u.Limit && u.Used != null"
+                    >{{ t('余 ', 'Left ') }}{{ traffic(Math.max(0, u.Limit - u.Used)) }} · </template
+                  >{{ date(u.Until) }}{{ t('重置', ' reset') }} UTC{{
+                    u.Offset === 0 ? '' : (u.Offset > 0 ? '+' : '') + String(u.Offset / 60)
+                  }}</small
+                >
+              </div>
+            </button>
+          </div>
           <div class="metrics">
             <button
               v-for="(label, k) in metrics"
@@ -520,66 +614,27 @@ const detail = computed(() => hist.value?.Probe)
               @click="open('history', String(k))"
               :aria-label="label + tr('历史')"
             >
-              <span>{{ label }}</span>
+              <span>{{ k === 'tx' ? '↑ ' : k === 'rx' ? '↓ ' : '' }}{{ label }}</span>
               <b
-                >{{ currentValue(k).split(' ')[0].replace('%', '')
-                }}<em v-if="currentValue(k).endsWith('%')">%</em></b
+                >{{ currentValue(k).split(' ')[0]
+                }}<em v-if="k === 'tx' || k === 'rx'">{{ currentValue(k).split(' ')[1] }}</em></b
               >
-              <small v-if="k === 'tx' || k === 'rx'">{{ currentValue(k).split(' ')[1] }}</small>
-              <Spark v-else :values="series[k]?.Values" metric />
             </button>
           </div>
-          <div class="row billing" v-if="expiry || duration || current?.Price">
-            <small :class="{ bad: overdue != null && overdue <= 3 }">{{
-              [current?.Price, expiry].filter(Boolean).join(' · ')
-            }}</small
-            ><small v-if="duration"
-              >{{ tr('已运行 ') }}<b>{{ duration }}</b></small
-            >
-          </div>
-        </section>
-        <section class="flow">
-          <button class="row" @click="open('usage')">
-            <h2>{{ u?.ResetDay ? tr('本周期流量') : tr('本月流量') }}</h2>
-            <b v-if="pct != null" :class="{ bad: risk || pct >= 90 }"
-              >{{ pct.toFixed(1) }}% <span class="arrow">›</span></b
-            >
-            <small v-else>{{ tr('按已采集时段累计 ') }}<span class="arrow">›</span></small>
-          </button>
-          <template v-if="u && u.Used != null">
-            <div class="row amount">
-              <div>
-                <strong>{{ traffic(u.Used) }}</strong
-                ><small v-if="u.Limit"> / {{ traffic(u.Limit) }}</small>
-              </div>
-              <small v-if="u.Limit"
-                >{{ tr('剩余 ') }}<b>{{ traffic(Math.max(0, u.Limit - u.Used)) }}</b></small
-              >
-              <small v-else>{{ u.ResetDay ? tr('本期') : tr('当月') }}{{ tr('已采集') }}</small>
-            </div>
-            <progress
-              v-if="pct != null"
-              :value="pct"
-              max="100"
-              :class="{ warn: risk || pct >= 90, critical: pct >= 100 }"
-              :aria-label="tr('已用流量')"
-            ></progress>
-            <div class="row foot">
-              <small>↑ {{ traffic(u.Upload) }}　↓ {{ traffic(u.Download) }}</small>
-              <small v-if="u.ResetDay && overview"
-                >{{ tr('距重置 ') }}{{ Math.ceil((u.Until - overview.To) / 86400) }}{{ tr(' 天') }}</small
-              >
-              <small v-else>{{ tr('自然月') }}</small>
-            </div>
-            <small class="partial" v-if="u.Limit && u.Minutes < u.Expected">{{
-              tr('记录不完整，剩余额度仅供参考')
-            }}</small>
-          </template>
-          <p v-else>{{ overviewError ? tr('流量读取失败') : tr('暂无流量样本') }}</p>
         </section>
         <section class="network">
           <div class="row">
             <h2>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M2 12h5l3-9 4 18 3-9h5" />
+              </svg>
               {{
                 probes.some((k) => k.includes('电信')) &&
                 probes.some((k) => k.includes('联通')) &&
@@ -591,15 +646,22 @@ const detail = computed(() => hist.value?.Probe)
             <small>{{
               current?.Checked ? when(current.Checked) + tr(' 检测') : tr('每 60 秒检测')
             }}</small>
+            <button class="link" v-if="probes.length" @click="open('history', probes[0])">
+              {{ t('历史曲线', 'History') }} ›
+            </button>
           </div>
           <div class="legend">
-            <span>{{ tr('探测目标') }}</span
-            ><span>{{ tr('近 24 小时') }}</span
-            ><span>{{ tr('最新值') }}</span>
+            <span>{{ tr('探测目标') }}</span><span>{{ tr('近 24 小时') }}</span
+            ><span>{{ t('最新延迟', 'Latest') }}</span
+            ><span>{{ t('失败率', 'Failed') }}</span>
           </div>
           <button class="probe" v-for="k in probes" :key="k" @click="open('history', k)">
-            <span>{{ k.split('/')[1] }}<small v-if="k.startsWith('icmp/')"> ICMP</small></span
-            ><Spark :values="series[k]?.Values" :failures="series[k]?.Failures" />
+            <span>{{ k.split('/')[1] }}</span>
+            <small v-if="isPort(k)">TCP {{ t('连接', '') }}</small>
+            <small v-else-if="series[k] && series[k].Attempts < 45"
+              >{{ t('已采 ', '') }}{{ series[k].Attempts }}{{ t(' 次', ' checks') }}</small
+            >
+            <Spark v-else :values="series[k]?.Values" :failures="series[k]?.Failures" />
             <b :class="{ bad: fresh && current?.Probes?.[k] == null }"
               >{{
                 !fresh
@@ -609,8 +671,21 @@ const detail = computed(() => hist.value?.Probe)
                       ? tr('未响应')
                       : tr('连接失败')
                     : show(current?.Probes?.[k], k)
-              }}
-              <span class="arrow">›</span></b
+              }} </b><span
+              class="pill"
+              :class="{
+                abnormal: !fresh || current?.Probes?.[k] == null || series[k]?.Failed,
+                muted: !series[k]?.Attempts,
+              }"
+              >{{
+                isPort(k)
+                  ? !fresh
+                    ? '—'
+                    : current?.Probes?.[k] == null
+                      ? t('异常', 'Fail')
+                      : t('正常', 'OK')
+                  : failure(k)
+              }}</span
             >
           </button>
           <p v-for="k in current?.Unavailable" :key="k" class="bad">
@@ -623,30 +698,24 @@ const detail = computed(() => hist.value?.Probe)
             tr('橙色标记表示该时段有探测失败')
           }}</small>
         </section>
-        <Routes v-if="name" :name="name" :enabled="!!current?.CanTrace" />
-        <section class="local">
-          <button class="row" :disabled="demo" @click="open('speed')">
-            <h2>{{ tr('本地测速') }}</h2>
-            <b class="link" v-if="!demo">{{ tr('手动检测 ›') }}</b>
-          </button>
-          <div class="triplet">
-            <div>
-              {{ tr('响应 ms') }}<b>{{ val(latest?.Latency) }}</b>
-            </div>
-            <div>
-              {{ tr('下载 Mbps') }}<b>{{ val(latest?.Down) }}</b>
-            </div>
-            <div>
-              {{ tr('上传 Mbps') }}<b>{{ val(latest?.Up) }}</b>
-            </div>
-          </div>
-          <p v-if="latest">
-            {{ latest.Network }} · {{ pathNames[latest.Path] }} · {{ stamp(latest.At) }}
-          </p>
-          <p v-else>{{ tr('尚未测速。不会自动消耗带宽。') }}</p>
-        </section>
-      </div></template
-    >
+        <Routes
+          v-if="name"
+          :name="name"
+          :enabled="!!current?.CanTrace"
+          :count="current?.Info.TraceCount ?? 0"
+        />
+        <SpeedPanel
+          v-if="name"
+          :key="name"
+          compact
+          :nodes="nodes"
+          :node="name"
+          :speeds="speeds"
+          :all="false"
+          @refresh="refreshExtra"
+          @more="open('speed')"
+        /></div
+    ></template>
     <div class="bottom" v-if="nodes.length > 1">
       <button
         v-for="(v, k) in navItems"
@@ -683,6 +752,7 @@ const detail = computed(() => hist.value?.Probe)
         </div>
       </div>
       <div v-if="mode === 'info' && current" class="text">
+        <p>{{ tr('已运行 ') }}{{ duration }}</p>
         <h3>{{ current.Name }}　{{ current.Region }}</h3>
         <p>{{ current.Info.CPU || tr('暂无处理器信息') }}</p>
         <div class="row">
@@ -718,7 +788,7 @@ const detail = computed(() => hist.value?.Probe)
         </p>
         <p>{{ tr('目标、套餐、到期日由服务器本地配置管理。此页面只保存本机外观偏好。') }}</p>
         <div class="row">
-          <small>VPSLens 1.0.0-rc.1</small
+          <small>VPSLens 6.1.0</small
           ><button class="link" v-if="!demo" @click="logout">{{ tr('退出登录') }}</button>
         </div>
         <p v-if="authError" class="bad">{{ authError }}</p>
@@ -729,7 +799,8 @@ const detail = computed(() => hist.value?.Probe)
           }}{{ u.Offset >= 0 ? '+' : '' }}{{ u.Offset / 60 }}
         </p>
         <div class="row">
-          {{ tr('已记录流量 ') }}<b>{{ traffic(u.Used) }}</b>
+          {{ u.Calibration ? t('校准后估算', 'Estimated usage') : tr('已记录流量 ')
+          }}<b>{{ traffic(u.Used) }}</b>
         </div>
         <div class="row">
           {{ tr('统计口径 ')
@@ -746,6 +817,52 @@ const detail = computed(() => hist.value?.Probe)
         <div class="row" v-if="u.Forecast != null">
           {{ tr('预计周期用量 ') }}<b>{{ traffic(u.Forecast) }}</b>
         </div>
+        <div class="row">
+          {{ t('网卡累计', 'Interface total') }}
+          <b>↑ {{ traffic(u.Upload) }}　↓ {{ traffic(u.Download) }}</b>
+        </div>
+        <div class="row" v-if="isUp">
+          {{ t('实时速率', 'Live rate') }} <b>↑ {{ currentValue('tx') }}　↓ {{ currentValue('rx') }}</b>
+        </div>
+        <div v-if="u.Calibration" class="row">
+          {{ t('服务商读数', 'Provider reading') }} · {{ stamp(u.Calibration.At) }}
+          <b>{{ traffic(u.Calibration.Bytes) }}</b>
+        </div>
+        <form v-if="!demo && current?.Usage" class="cal" @submit.prevent="calibrate()">
+          <h3>{{ t('校准本月流量', 'Calibrate this billing period') }}</h3>
+          <p>
+            {{
+              t(
+                '输入服务商当前已用总量。只叠加校准后新增的流量，重置日自动失效。',
+                'Use the current provider total. Only new bytes are added. Expires on reset.',
+              )
+            }}
+          </p>
+          <div class="row">
+            <input
+              type="number"
+              inputmode="decimal"
+              step="any"
+              min="0"
+              max="1000000000"
+              required
+              v-model="amount"
+              :placeholder="t('已用量 (GB)', 'Used GB')"
+              :aria-label="t('已用量 (GB)', 'Used GB')"
+            />
+            <button class="primary" :disabled="saving || !isUp">{{ t('校准', 'Save') }}</button>
+          </div>
+          <button
+            type="button"
+            v-if="u.Calibration"
+            class="link"
+            :disabled="saving"
+            @click="calibrate(true)"
+          >
+            {{ t('恢复网卡统计', 'Remove calibration') }}
+          </button>
+          <p role="status">{{ note }}</p>
+        </form>
         <p>{{ tr('本机按网卡字节增量统计，1 GB = 10⁹ 字节。缺失时段不补零，实际结算以服务商为准。') }}</p>
         <p v-if="u.Limit">
           {{ tr('本周期已满 24 小时且采集覆盖率达到 98% 后，按最近最多 7 天的平均用量估算剩余时段。') }}
@@ -754,8 +871,7 @@ const detail = computed(() => hist.value?.Probe)
       <p v-if="mode === 'usage' && !u">{{ tr('暂无流量数据') }}</p>
       <template v-if="mode === 'history'">
         <div class="row">
-          <small class="node">{{ name }}</small
-          ><small v-if="hist"
+          <small class="node">{{ name }}</small><small v-if="hist"
             >{{
               hist.Step < 3600
                 ? hist.Step / 60 + tr(' 分钟')
@@ -778,8 +894,7 @@ const detail = computed(() => hist.value?.Probe)
         </nav>
         <div class="plot" v-if="hist && points.length">
           <div class="axis">
-            <span>{{ show(top) }}</span
-            ><span>{{ show(top / 2) }}</span
+            <span>{{ show(top) }}</span><span>{{ show(top / 2) }}</span
             ><span>0</span>
           </div>
           <svg
@@ -809,8 +924,9 @@ const detail = computed(() => hist.value?.Probe)
           <div class="times">
             <span>{{
               range === '24h' ? tr('昨天 ') + when(hist.To - 86400, true) : when(hist.From, true)
+            }}</span><span>{{
+              when(range === '24h' ? hist.To - 43200 : (hist.From + hist.To) / 2, true)
             }}</span
-            ><span>{{ when(range === '24h' ? hist.To - 43200 : (hist.From + hist.To) / 2, true) }}</span
             ><span>{{ range === '24h' ? tr('今天 ') : '' }}{{ when(hist.To, true) }}</span>
           </div>
         </div>
@@ -823,8 +939,7 @@ const detail = computed(() => hist.value?.Probe)
                 : probe
                   ? tr('此时段没有成功的探测')
                   : tr('此时段暂无样本')
-          }}</span
-          ><button v-if="historyError" @click="load(true)">{{ tr('重新读取') }}</button
+          }}</span><button v-if="historyError" @click="load(true)">{{ tr('重新读取') }}</button
           ><small v-else-if="hist">{{ probe ? tr('失败次数计入下方统计') : tr('每分钟记录一次') }}</small>
         </div>
         <div class="split" v-if="hist">

@@ -108,9 +108,9 @@ func TestReturnRules(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		ip := "1.71.103.111"
 		if i >= 3 {
-			ip = "1.48.0.112"
+			ip = "1.28.41.11"
 		}
-		r := Trace{Label: "test", Family: "IPv4", At: int64(100 + i), Reached: true, Hops: []Hop{{TTL: 1, Address: ip, MS: number(1)}}}
+		r := Trace{Label: "test", Family: "IPv4", At: int64(100 + i), Reached: true, Hops: []Hop{{TTL: 1, Address: ip, MS: number(1)}, {TTL: 2, Address: "1.48.0.112", MS: number(2)}}}
 		if e := s.saveTrace("n", r); e != nil {
 			t.Fatal(e)
 		}

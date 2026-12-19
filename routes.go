@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -65,14 +66,15 @@ func lookup(ip netip.Addr) uint32 {
 	return binary.BigEndian.Uint32(rec[32:])
 }
 
-var carriers = map[uint32]string{4134: "电信 163", 4809: "电信 CN2", 23764: "电信 CTGNet", 4837: "联通 4837", 9929: "联通 9929", 9808: "移动 CMNET", 58453: "移动 CMI", 58807: "移动 CMIN2", 10099: "联通国际", 6939: "HE", 174: "Cogent", 2914: "NTT", 3491: "PCCW", 3257: "GTT", 1299: "Arelion", 3356: "Lumen"}
+var carriers = map[uint32]string{4134: "电信 AS4134", 4809: "电信 CN2", 23764: "电信 CTGNet", 4837: "联通 4837", 9929: "联通 9929", 9808: "移动 CMNET", 58453: "移动 CMI", 58807: "移动 CMIN2", 10099: "联通国际", 6939: "HE", 174: "Cogent", 2914: "NTT", 3491: "PCCW", 3257: "GTT", 1299: "Arelion", 3356: "Lumen"}
 
 type Hop struct {
-	TTL     int
-	Address string
-	AS      uint32
-	Carrier string
-	MS      *float64
+	TTL      int
+	Address  string
+	AS       uint32
+	Carrier  string
+	Evidence string
+	MS       *float64
 }
 type Trace struct {
 	Label, Family    string
@@ -81,42 +83,155 @@ type Trace struct {
 	Hops             []Hop
 	Error            string
 	Path, Confidence string
+	Segment          string
+	Visible, Repeat  int
+	Tail             string
+	CN2Prefixes      int
+	Conflict         bool
 }
 
 func (t *Trace) identify()         { t.classify(false) }
 func (t *Trace) identifyReported() { t.classify(true) }
 func (t *Trace) classify(agent bool) {
-	seen := map[string]bool{}
-	var names []string
-	matched := 0
 	for i := range t.Hops {
 		h := &t.Hops[i]
-		h.Carrier = ""
-		if !agent {
+		ip, e := netip.ParseAddr(h.Address)
+		if e != nil || !publicIP(ip) {
 			h.AS = 0
-		}
-		if ip, e := netip.ParseAddr(h.Address); e == nil && publicIP(ip) {
-			if !agent {
-				h.AS = lookup(ip)
-			}
-			h.Carrier = carriers[h.AS]
-			if h.Carrier != "" {
-				matched++
-				if !seen[h.Carrier] {
-					names = append(names, h.Carrier)
-					seen[h.Carrier] = true
-				}
-			}
+			h.Address = ""
+		} else if !agent {
+			h.AS = lookup(ip)
 		}
 	}
+	t.summarize()
+}
+
+// An ASN describes an address, not a transit contract. Keep the access network
+// in the hop list but never infer transit from the destination itself.
+var routeHints = []struct {
+	prefix netip.Prefix
+	as     uint32
+	name   string
+}{
+	{netip.MustParsePrefix("59.43.0.0/16"), 4809, "CN2"},
+	{netip.MustParsePrefix("202.97.0.0/19"), 4134, "163"},
+	{netip.MustParsePrefix("219.158.0.0/19"), 4837, "AS4837"},
+	{netip.MustParsePrefix("218.105.0.0/16"), 9929, "AS9929"},
+	{netip.MustParsePrefix("223.120.128.0/17"), 58807, "CMIN2"},
+}
+
+func (t *Trace) summarize() {
+	var names, segments []string
+	t.Visible = 0
+	t.Tail, t.Conflict = "", false
+	prefixes := map[netip.Prefix]bool{}
+	t.Repeat = 0
+	add := func(dst *[]string, k string) {
+		if k != "" && (len(*dst) == 0 || (*dst)[len(*dst)-1] != k) {
+			*dst = append(*dst, k)
+		}
+	}
+	for i := range t.Hops {
+		h := &t.Hops[i]
+		h.Carrier, h.Evidence = "", ""
+		ip, e := netip.ParseAddr(h.Address)
+		if e != nil {
+			if p, err := netip.ParsePrefix(h.Address); err == nil {
+				ip = p.Addr()
+			}
+		}
+		if !ip.IsValid() || !publicIP(ip) {
+			h.AS = 0
+			h.Address = ""
+			continue
+		}
+		t.Visible++
+		h.Carrier = carriers[h.AS]
+		if h.Carrier == "" && h.AS != 0 {
+			h.Carrier = fmt.Sprintf("AS%d", h.AS)
+		}
+		// Track a downstream carrier separately. Never turn a target or an
+		// ordinary access ASN into a backbone segment.
+		switch h.AS {
+		case 4134, 4837, 9808:
+			t.Tail = h.Carrier
+		}
+		if i == len(t.Hops)-1 && t.Reached {
+			continue
+		}
+		add(&names, h.Carrier)
+		seg := ""
+		for _, r := range routeHints {
+			if !r.prefix.Contains(ip) {
+				continue
+			}
+			if r.as == 4809 && (h.AS == 0 || h.AS == r.as) {
+				prefixes[netip.PrefixFrom(ip, 24).Masked()] = true
+			}
+			switch h.AS {
+			case r.as:
+				seg = r.name
+				h.Evidence = r.name + " · ASN + CIDR"
+			case 0:
+				h.Evidence = r.name + " · CIDR"
+				if r.as == 4809 {
+					seg = "CN2?"
+				}
+			default:
+				t.Conflict = true
+				h.Evidence = r.name + " · ASN ≠ CIDR"
+			}
+			break
+		}
+		if h.Evidence == "" {
+			switch h.AS {
+			case 4809, 9929, 58807, 58453, 10099, 23764:
+				seg = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(h.Carrier, "电信 "), "移动 "), "联通 ")
+				h.Evidence = seg + " · ASN"
+			}
+		}
+		if seg != "" {
+			t.Tail = ""
+		}
+		// Adjacent prefix-only and ASN-confirmed CN2 hops are one visible segment.
+		if len(segments) > 0 && strings.TrimSuffix(segments[len(segments)-1], "?") == "CN2" && strings.TrimSuffix(seg, "?") == "CN2" {
+			if seg == "CN2" {
+				segments[len(segments)-1] = seg
+			}
+			continue
+		}
+		add(&segments, seg)
+	}
+	t.CN2Prefixes = len(prefixes)
 	t.Path = strings.Join(names, " → ")
-	t.Confidence = "不足"
-	if len(names) == 0 {
+	if t.Path == "" {
 		t.Path = "未知"
-	} else if t.Reached && matched >= 2 {
-		t.Confidence = "较高"
-	} else {
+	}
+	t.Segment = strings.Join(segments, " → ")
+	t.Confidence = "不足"
+	if t.Segment != "" || len(names) > 0 {
 		t.Confidence = "有限"
+	}
+}
+func (t Trace) signature() string {
+	if !t.Reached || t.Conflict || t.Error != "" || t.Segment == "" || strings.Contains(t.Segment, "?") {
+		return ""
+	}
+	return t.Family + " " + t.Segment
+}
+func repeats(out []Trace) {
+	counts := map[string]int{}
+	latest := map[string]int{}
+	for i, t := range out {
+		k := t.Family + "/" + t.Label
+		if counts[k] == 0 {
+			latest[k] = i
+		}
+		first := &out[latest[k]]
+		if counts[k] < 3 && first.Repeat == counts[k] && !t.Conflict && !first.Conflict && t.Reached && first.Reached && t.Error == "" && first.Error == "" && t.Segment != "" && first.Segment == t.Segment {
+			first.Repeat++
+		}
+		counts[k]++
 	}
 }
 func echo(ip netip.Addr) (*float64, error) {
@@ -191,60 +306,71 @@ func trace(ctx context.Context, label string, ip netip.Addr) (t Trace) {
 		return
 	}
 	data, oob := make([]byte, 128), make([]byte, 512)
+	// Retry at most four missing hops once on the same socket. The
+	// payload distinguishes delayed responses from the second attempt.
+	retries := 4
 	for ttl := 1; ttl <= 32 && ctx.Err() == nil; ttl++ {
 		h := Hop{TTL: ttl}
 		if unix.SetsockoptInt(fd, level, ttlOpt, ttl) != nil {
 			t.Error = "系统拒绝设置跳数"
 			return
 		}
-		start := time.Now()
-		if _, e = unix.Write(fd, []byte{byte(ttl), 86, 80, 83}); e != nil {
-			t.Error = "本机发送失败"
-			return
-		}
 		stop := false
-		for time.Since(start) < 800*time.Millisecond {
-			timeout := int(time.Until(start.Add(800 * time.Millisecond)).Milliseconds())
-			poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLERR}}
-			n, e := unix.Poll(poll, max(1, timeout))
-			if e == unix.EINTR {
-				continue
+		for attempt := byte(0); attempt < 2 && ctx.Err() == nil; attempt++ {
+			if attempt > 0 {
+				if retries == 0 || h.Address != "" || stop {
+					break
+				}
+				retries--
 			}
-			if n <= 0 {
-				break
+			start := time.Now()
+			if _, e = unix.Write(fd, []byte{byte(ttl), 86, 80, 83, attempt}); e != nil {
+				t.Error = "本机发送失败"
+				return
 			}
-			l, m, _, _, e := unix.Recvmsg(fd, data, oob, unix.MSG_ERRQUEUE|unix.MSG_DONTWAIT)
-			if e != nil {
-				break
-			}
-			if l > 0 && int(data[0]) != ttl {
-				continue
-			}
-			controls, _ := unix.ParseSocketControlMessage(oob[:m])
-			for _, c := range controls {
-				b := c.Data
-				if int(c.Header.Level) != level || int(c.Header.Type) != errOpt || len(b) < 24 {
+			for time.Since(start) < 800*time.Millisecond {
+				timeout := int(time.Until(start.Add(800 * time.Millisecond)).Milliseconds())
+				poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLERR}}
+				n, e := unix.Poll(poll, max(1, timeout))
+				if e == unix.EINTR {
 					continue
 				}
-				var a netip.Addr
-				if ip.Is4() && b[4] == unix.SO_EE_ORIGIN_ICMP {
-					a, _ = netip.AddrFromSlice(b[20:24])
-					stop = b[5] == 3
-				} else if ip.Is6() && b[4] == unix.SO_EE_ORIGIN_ICMP6 && len(b) >= 40 {
-					a, _ = netip.AddrFromSlice(b[24:40])
-					stop = b[5] == 1
+				if n <= 0 {
+					break
 				}
-				if !a.IsValid() || a.IsUnspecified() {
+				l, m, _, _, e := unix.Recvmsg(fd, data, oob, unix.MSG_ERRQUEUE|unix.MSG_DONTWAIT)
+				if e != nil {
+					break
+				}
+				if (l > 0 && int(data[0]) != ttl) || (l >= 5 && data[4] != attempt) {
 					continue
 				}
-				h.Address = a.String()
-				h.MS = number(float64(time.Since(start)) / 1e6)
-				if a == ip {
-					t.Reached = true
-					stop = true
+				controls, _ := unix.ParseSocketControlMessage(oob[:m])
+				for _, c := range controls {
+					b := c.Data
+					if int(c.Header.Level) != level || int(c.Header.Type) != errOpt || len(b) < 24 {
+						continue
+					}
+					var a netip.Addr
+					if ip.Is4() && b[4] == unix.SO_EE_ORIGIN_ICMP {
+						a, _ = netip.AddrFromSlice(b[20:24])
+						stop = b[5] == 3
+					} else if ip.Is6() && b[4] == unix.SO_EE_ORIGIN_ICMP6 && len(b) >= 40 {
+						a, _ = netip.AddrFromSlice(b[24:40])
+						stop = b[5] == 1
+					}
+					if !a.IsValid() || a.IsUnspecified() {
+						continue
+					}
+					h.Address = a.String()
+					h.MS = number(float64(time.Since(start)) / 1e6)
+					if a == ip {
+						t.Reached = true
+						stop = true
+					}
 				}
+				break
 			}
-			break
 		}
 		t.Hops = append(t.Hops, h)
 		if stop {
@@ -343,26 +469,30 @@ func (s *server) saveTrace(id string, t Trace) error {
 	if e != nil {
 		return e
 	}
-	sig := ""
-	if t.Path != "未知" && t.Reached {
-		sig = t.Family + " " + t.Path
-	}
+	sig := t.signature()
 	_, e = s.db.Exec("INSERT OR IGNORE INTO traces VALUES(?,?,?,?,?)", id, t.Label, t.At, sig, body)
 	if e != nil {
 		return e
 	}
-	rows, e := s.db.Query("SELECT signature FROM traces WHERE node=? AND label=? ORDER BY stamp DESC LIMIT 6", id, t.Label)
+	rows, e := s.db.Query("SELECT payload FROM traces WHERE node=? AND label=? ORDER BY stamp DESC LIMIT 6", id, t.Label)
 	if e != nil {
 		return e
 	}
 	var a []string
 	for rows.Next() {
-		var v string
+		var v []byte
 		if e = rows.Scan(&v); e != nil {
 			rows.Close()
 			return e
 		}
-		a = append(a, v)
+		// Re-evaluate prior evidence with the same rules across upgrades.
+		var past Trace
+		if err := json.Unmarshal(v, &past); err != nil {
+			rows.Close()
+			return err
+		}
+		past.summarize()
+		a = append(a, past.signature())
 	}
 	rows.Close()
 	if len(a) == 6 && a[0] != "" && a[3] != "" && a[0] == a[1] && a[1] == a[2] && a[3] == a[4] && a[4] == a[5] && a[0] != a[3] {
@@ -412,8 +542,10 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		t.mask()
+		t.summarize()
 		out = append(out, t)
 	}
+	repeats(out)
 	jsonOut(w, out)
 }
 
