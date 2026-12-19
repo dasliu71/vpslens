@@ -1,0 +1,464 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+//go:embed web/dist
+var assets embed.FS
+
+const version = "1.0.0-rc.1"
+
+type Config struct {
+	Options
+	worker    *routeWorker
+	Plans     map[string]Plan
+	Name      string
+	Interface string
+	Targets   map[string]string
+	Agents    map[string]string
+	Endpoint  string
+	Token     string
+}
+
+var label = regexp.MustCompile(`^[\p{L}\p{N}_. -]{1,40}$`)
+
+func validKey(k string) bool {
+	typ, name, ok := strings.Cut(k, "/")
+	return ok && (typ == "tcp" || typ == "icmp") && label.MatchString(name)
+}
+func (c Config) validate() error {
+	if e := c.optionsCheck(); e != nil {
+		return e
+	}
+	if !label.MatchString(c.Name) || len(c.Targets) > 12 {
+		return errors.New("invalid name or target count")
+	}
+	for k, addr := range c.Targets {
+		if !label.MatchString(k) {
+			return errors.New("invalid probe label")
+		}
+		if host, port, e := net.SplitHostPort(addr); e != nil || host == "" || port == "" {
+			return errors.New("expected host:port")
+		}
+	}
+	if c.Endpoint != "" {
+		u, e := url.Parse(c.Endpoint)
+		if e != nil || u.Host == "" || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/api/report" || len(c.Token) < 32 || len(c.Agents) != 0 {
+			return errors.New("agent requires https://host/api/report and a token of at least 32 characters")
+		}
+	} else if c.Token != "" {
+		return errors.New("agent requires an endpoint")
+	}
+	for id, p := range c.Plans {
+		if _, ok := c.Agents[id]; !ok && id != c.Name {
+			return errors.New("unknown plan node")
+		}
+		if err := p.validate(); err != nil {
+			return err
+		}
+	}
+	tokens := map[string]bool{}
+	for id, key := range c.Agents {
+		if id == c.Name || !label.MatchString(id) || len(key) < 32 || tokens[key] {
+			return errors.New("invalid agent name or non-unique/short token")
+		}
+		tokens[key] = true
+	}
+	return nil
+}
+
+type Node struct {
+	Name                string
+	At, Checked, Uptime int64
+	Live, Probes        Values
+	Online              bool
+	Unavailable         []string
+	Info                HostInfo
+	CanSpeed, CanTrace  bool
+	Price, Region       string
+}
+type server struct {
+	control
+	db    *sql.DB
+	cfg   Config
+	mu    sync.Mutex
+	nodes map[string]Node
+}
+
+func newServer(db *sql.DB, c Config) *server {
+	s := &server{control: control{ctx: newWorker(), pending: map[string]bool{}, lastJobs: map[string]int64{}}, db: db, cfg: c, nodes: map[string]Node{}}
+	for id := range c.Agents {
+		s.nodes[id] = Node{Name: id}
+	}
+	s.nodes[c.Name] = Node{Name: c.Name}
+	return s
+}
+func validateReport(r Report, now int64) bool {
+	if r.Trace != nil && !r.Trace.valid(now) || len(r.Unavailable) > 12 || !r.Info.valid() {
+		return false
+	}
+	for _, k := range r.Unavailable {
+		if !validKey(k) {
+			return false
+		}
+	}
+	if r.Uptime < 0 || r.At < now-30 || r.At > now+10 || len(r.Live) == 0 || len(r.Probes) > 12 {
+		return false
+	}
+	for i, m := range []Values{r.Live, r.Minute, r.Probes} {
+		for k, v := range m {
+			if i == 2 {
+				if !validKey(k) || (v != nil && (*v < 0 || *v > 10000)) {
+					return false
+				}
+				continue
+			}
+			if v == nil || *v < 0 || *v > 1e16 {
+				return false
+			}
+			switch k {
+			case "mem", "cpu", "disk":
+				if *v > 100 {
+					return false
+				}
+			case "rx", "tx":
+			case "rxBytes", "txBytes":
+				if i != 1 {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+func (s *server) accept(id string, r Report) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.nodes[id]
+	if !ok || r.At <= n.At {
+		return errors.New("unknown node or stale report")
+	}
+	batch := Values{}
+	for k, v := range r.Minute {
+		batch[k] = v
+	}
+	if r.Trace != nil {
+		if e := s.saveTrace(id, *r.Trace); e != nil {
+			return e
+		}
+	}
+	if len(r.Probes) > 0 || len(r.Unavailable) > 0 {
+		n.Unavailable = r.Unavailable
+		for k, v := range r.Probes {
+			batch[k] = v
+		}
+		n.Checked = r.At
+		n.Probes = r.Probes
+	}
+	if len(batch) > 0 {
+		if e := save(s.db, id, r.At, batch); e != nil {
+			return e
+		}
+	}
+	n.Info = r.Info
+	n.Uptime = r.Uptime
+	n.Live = r.Live
+	n.At = r.At
+	s.nodes[id] = n
+	return nil
+}
+func (s *server) list(now int64) []Node {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Node{}
+	for _, n := range s.nodes {
+		n.Online = n.At != 0 && now-n.At <= 20
+		n.CanSpeed = n.Name == s.cfg.Name || s.cfg.SpeedOrigins[n.Name] != ""
+		n.CanTrace = n.Info.TraceCount > 0
+		n.Price = s.cfg.Plans[n.Name].Price
+		n.Region = s.cfg.Plans[n.Name].Region
+		out = append(out, n)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if i == j {
+			return false
+		}
+		if out[i].Name == s.cfg.Name {
+			return true
+		}
+		if out[j].Name == s.cfg.Name {
+			return false
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// Replace endpoint fingerprints with response-local equality groups.
+// Configuration order does not affect comparisons within a response.
+func publicNodes(nodes []Node) []Node {
+	groups := map[string]string{}
+	for i := range nodes {
+		safe := map[string]string{}
+		for name, key := range nodes[i].Info.Targets {
+			if _, ok := groups[key]; !ok {
+				groups[key] = fmt.Sprint(len(groups) + 1)
+			}
+			safe[name] = groups[key]
+		}
+		nodes[i].Info.Targets = safe
+	}
+	return nodes
+}
+func jsonOut(w http.ResponseWriter, obj any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(obj)
+}
+func decode(rd io.Reader, v any) error {
+	d := json.NewDecoder(rd)
+	d.DisallowUnknownFields()
+	if e := d.Decode(v); e != nil {
+		return e
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return errors.New("unexpected trailing data")
+	}
+	return nil
+}
+func (s *server) report(w http.ResponseWriter, r *http.Request) {
+	id := r.Header.Get("X-Node")
+	id, err := url.PathUnescape(id)
+	token, ok := s.cfg.Agents[id]
+	if err != nil || !ok || subtle.ConstantTimeCompare([]byte("Bearer "+token), []byte(r.Header.Get("Authorization"))) != 1 {
+		w.WriteHeader(401)
+		return
+	}
+	var rep Report
+	if decode(http.MaxBytesReader(w, r.Body, 16384), &rep) != nil || !validateReport(rep, time.Now().Unix()) {
+		w.WriteHeader(400)
+		return
+	}
+	if e := s.accept(id, rep); e != nil {
+		log.Print(e)
+		w.WriteHeader(409)
+		return
+	}
+	s.guard.Lock()
+	if s.pending[id] {
+		w.Header().Set("X-VPSLens-Refresh", "1")
+		delete(s.pending, id)
+	}
+	s.guard.Unlock()
+	w.WriteHeader(204)
+}
+func (s *server) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/report", s.report)
+	mux.HandleFunc("POST /api/login", s.account)
+	mux.HandleFunc("POST /api/logout", s.account)
+	mux.HandleFunc("POST /api/ticket", s.sessionTicket)
+	mux.HandleFunc("GET /api/speeds", s.speedAPI)
+	mux.HandleFunc("POST /api/speeds", s.speedAPI)
+	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("GET /api/compare", s.compareAPI)
+	mux.HandleFunc("GET /api/routes", s.routeAPI)
+	mux.HandleFunc("POST /api/routes", s.routeAPI)
+	mux.HandleFunc("GET /api/overview", s.home)
+	mux.HandleFunc("GET /api/live", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, publicNodes(s.list(time.Now().Unix()))) })
+	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		k, id := q.Get("metric"), q.Get("node")
+		s.mu.Lock()
+		_, ok := s.nodes[id]
+		s.mu.Unlock()
+		if !ok || (!validKey(k) && k != "cpu" && k != "mem" && k != "disk" && k != "rx" && k != "tx") {
+			w.WriteHeader(400)
+			return
+		}
+		h, e := history(s.db, id, k, q.Get("range"), time.Now().Unix())
+		if e != nil {
+			log.Print(e)
+			w.WriteHeader(400)
+			return
+		}
+		jsonOut(w, h)
+	})
+	root, _ := fs.Sub(assets, "web/dist")
+	mux.Handle("GET /", http.FileServer(http.FS(root)))
+	return s.gate(mux)
+}
+func sender(ctx context.Context, c Config, transport http.RoundTripper) func(Report) error {
+	client := http.Client{Transport: transport, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return func(r Report) error {
+		data, e := json.Marshal(r)
+		if e != nil {
+			return e
+		}
+		req, e := http.NewRequestWithContext(ctx, "POST", c.Endpoint, bytes.NewReader(data))
+		if e != nil {
+			return e
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Node", url.PathEscape(c.Name))
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+		resp, e := client.Do(req)
+		if e != nil {
+			return e
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 204 {
+			return fmt.Errorf("report status %d", resp.StatusCode)
+		}
+		if c.worker != nil && resp.Header.Get("X-VPSLens-Refresh") == "1" {
+			c.worker.trigger()
+		}
+		return nil
+	}
+}
+func run(ctx context.Context, c Config, path string, port int) error {
+	if e := c.validate(); e != nil {
+		return e
+	}
+	if c.Endpoint != "" {
+		stop, e := agentMeter(ctx, c)
+		if e != nil {
+			return e
+		}
+		defer stop()
+		c.worker = newWorker()
+		collect(ctx, c, sender(ctx, c, nil))
+		return nil
+	}
+	if port < 1024 || port > 65535 {
+		return errors.New("expected unprivileged port")
+	}
+	ln, e := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if e != nil {
+		return e
+	}
+	defer ln.Close()
+	db, e := openDB(path)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	s := newServer(db, c)
+	s.admin, e = keyFile(path + ".key")
+	if e != nil {
+		return e
+	}
+	c.worker = s.ctx
+	log.Print("Local access key file: ", path+".key")
+	h := http.Server{Handler: s.handler(), ReadTimeout: 25 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 35 * time.Second, MaxHeaderBytes: 8192}
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	wg.Add(3)
+	go func() { defer wg.Done(); s.watch(ctx) }()
+	go func() { defer wg.Done(); collect(ctx, c, func(r Report) error { return s.accept(c.Name, r) }) }()
+	go func() {
+		defer wg.Done()
+		tick := time.NewTicker(time.Hour)
+		defer tick.Stop()
+		for {
+			if err := expire(db, time.Now()); err != nil {
+				log.Print(err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	done := make(chan error, 1)
+	go func() { done <- h.Serve(ln) }()
+	log.Printf("VPSLens %s http://%s", version, ln.Addr())
+	select {
+	case e := <-done:
+		return e
+	case <-ctx.Done():
+		stop, finish := context.WithTimeout(context.Background(), 5*time.Second)
+		defer finish()
+		return h.Shutdown(stop)
+	}
+}
+func main() {
+	syscall.Umask(0077)
+	if len(os.Args) == 2 && os.Args[1] == "check" {
+		if e := check(); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "install" {
+		if e := install(); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Println(version)
+		return
+	}
+	verify := flag.Bool("validate", false, "check config without starting the service")
+	file := flag.String("config", "", "local config JSON")
+	db := flag.String("db", "vpslens.db", "SQLite path")
+	port := flag.Int("port", 18765, "loopback port")
+	flag.Parse()
+	if flag.NArg() != 0 {
+		log.Fatal("unexpected argument")
+	}
+	var c Config
+	if err := decode(bytes.NewReader(initial), &c); err != nil {
+		log.Fatal(err)
+	}
+	if *file != "" {
+		f, e := os.Open(*file)
+		if e != nil {
+			log.Fatal(e)
+		}
+		c = Config{}
+		if e = decode(f, &c); e != nil {
+			log.Fatal(e)
+		}
+		f.Close()
+	}
+	if *verify {
+		if err := c.validate(); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("VPSLens configuration OK")
+		return
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if e := run(ctx, c, *db, *port); e != nil {
+		log.Fatal(e)
+	}
+}

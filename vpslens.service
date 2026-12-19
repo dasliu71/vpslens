@@ -1,0 +1,28 @@
+[Unit]
+Description=VPSLens local monitoring
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=vpslens
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/vpslens
+LoadCredential=config.json:/etc/vpslens/config.json
+ExecStart=/usr/local/bin/vpslens -config %d/config.json
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,3 @@
+Source: IPtoASN, https://iptoasn.com/data/ip2asn-combined.tsv.gz
+Public Domain Dedication and License (PDDL v1.0), https://opendatacommons.org/licenses/pddl/1-0/
+Retrieved 2026-12-20 (UTC+8). Packed into asn.bin by pack_asn.py. IP range to origin ASN, not router geolocation or product certification.

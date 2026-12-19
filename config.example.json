@@ -1,0 +1,12 @@
+{
+  "Name": "Local",
+  "Interface": "",
+  "Targets": {},
+  "ICMP": {},
+  "Returns": {},
+  "Plans": {},
+  "PanelOrigin": "",
+  "HourlyMiB": 128,
+  "AlertPercent": 90,
+  "Agents": {}
+}
