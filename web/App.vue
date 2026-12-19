@@ -220,13 +220,15 @@ const u = computed(() => current.value?.Usage ?? overview.value?.Usage)
 const partial = computed(
   () => u.value && (u.value.Calibration ? u.value.Gap : u.value.Minutes < u.value.Expected),
 )
-const amount = ref(''),
+const amount = ref<string | number>(''),
   note = ref(''),
   saving = ref(false)
 async function calibrate(clear = false) {
   if (saving.value || !u.value || demo) return
-  const gb = Number(amount.value.trim())
-  if (!clear && (!amount.value.trim() || !Number.isFinite(gb) || gb < 0 || gb > 1e9)) {
+  // Vue may coerce an input[type=number] model to a number, including zero.
+  const raw = String(amount.value).trim()
+  const gb = Number(raw)
+  if (!clear && (!raw || !Number.isFinite(gb) || gb < 0 || gb > 1e9)) {
     note.value = t('请输入非负 GB 数值', 'Enter a non-negative GB value')
     return
   }

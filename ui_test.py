@@ -151,6 +151,28 @@ def test():
                 assert deep['Attempts']==12 and deep['Up']>0 and deep['Loaded']>0,deep
                 page.locator('.bottom button',has_text='总览').click()
                 page.locator('.hostcard',has_text='开发测试').click()
+                page.locator('.flow button').click()
+                # Some test environments expose only loopback. A missing counter must
+                # reject a calibration instead of silently creating a bogus baseline.
+                for reading in ('17.25','0'):
+                    page.locator('form.cal input').fill(reading)
+                    with page.expect_response(lambda r:'/api/calibrate?' in r.url) as resp:
+                        page.locator('form.cal .primary').click()
+                    assert resp.value.request.post_data_json['GB']==float(reading)
+                    local=page.request.get(base+'/api/live').json()[0]
+                    if resp.value.status==409:
+                        assert local['Live'].get('tx') is None or local['Live'].get('rx') is None
+                        assert not local['Usage'].get('Calibration')
+                        errors[:]=[e for e in errors if '409' not in e]
+                        page.locator('.cal',has_text='校准失败').wait_for()
+                    else:
+                        assert resp.value.status==204
+                        assert local['Usage']['Calibration']['Bytes']==float(reading)*1e9
+                        page.get_by_text('恢复网卡统计').click()
+                        page.get_by_text('已清除校准值').wait_for()
+                        assert not page.request.get(base+'/api/live').json()[0]['Usage'].get('Calibration')
+                page.get_by_text('完成').click()
+                print('PASS decimal and zero calibration input, validated against interface availability')
                 # A reverse proxy sends the web shell on the primary measurement path.
                 page.route(base+'/measure?*',lambda route:route.fulfill(status=200,content_type='text/html',body='<html/>'))
                 def home_run(button):
