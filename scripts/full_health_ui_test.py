@@ -92,11 +92,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert actions.locator("button").count() == 3
                 assert actions.evaluate("""el => {
                     const buttons = [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect());
-                    return buttons.every((a,i) => a.height >= 44 && buttons.slice(i+1).every(
-                      b => a.right + 7 <= b.left || b.right + 7 <= a.left ||
-                           a.bottom + 7 <= b.top || b.bottom + 7 <= a.top));
+                    return buttons.every((a,i) => a.height >= 44 && a.width >= 44 && a.top === buttons[0].top && buttons.slice(i+1).every(
+                      b => a.right + 9 <= b.left));
                 }"""), width
-            card.get_by_role("button",name="查看最新报告").click()
+            card.get_by_role("button",name="最新报告").click()
             assert card.get_by_role("heading",name="最新体检报告").evaluate("(el)=>el===document.activeElement")
             card.get_by_text("三网回程",exact=True).click()
             card.get_by_text("已到达 · 12 可见跳").wait_for()
@@ -140,7 +139,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.emulate_media(color_scheme="light")
                 card.screenshot(path=options.screenshots/"体检报告与历史.png")
             old_id=run["ID"]
-            card.get_by_role("button",name="开始新体检").click()
+            card.get_by_role("button",name="开始体检").click()
             page.get_by_role("button",name="确认开始").click()
             card.get_by_text("重点延迟 · 5/18").wait_for()
             assert run["ID"] != old_id
