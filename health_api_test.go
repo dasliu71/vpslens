@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,5 +68,61 @@ func TestHealthAuthAndIdempotence(t *testing.T) {
 	var n int
 	if s.db.QueryRow("SELECT count(*) FROM health_cooldown WHERE stamp<=?", time.Now().Unix()).Scan(&n) != nil || n != 1 {
 		t.Fatal(n)
+	}
+}
+
+func TestHealthIsolatedMeasurementPipeline(t *testing.T) {
+	ln, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cat := HealthCatalog{Version: "fixture", Targets: []HealthTarget{{
+		ID: "controlled", Alias: "synthetic", Province: "JX", Carrier: "telecom",
+		Address: "59.43.1.7", Port: 443, Protocol: "tcp", Family: "IPv4", Source: "synthetic-only",
+		VerifiedAt: "2026-01-01T00:00:00Z",
+	}}}
+	s := newServer(testDB(t), Config{Name: "fixture", HealthCatalog: &cat})
+	s.health.ctx = ctx
+	s.admin = strings.Repeat("k", 40)
+	dial := net.Dialer{}
+	s.health.measurement = &healthBatch{measure: func(ctx context.Context, tgt HealthTarget) HealthSample {
+		if tgt.ID != "controlled" {
+			return HealthSample{Failure: "unapproved"}
+		}
+		return measureHealthTCP(ctx, ln.Addr().(*net.TCPAddr).AddrPort(), dial.DialContext)
+	}}
+	handler := s.handler()
+	login := httptest.NewRequest("POST", "http://localhost/api/login", strings.NewReader(fmt.Sprintf(`{"Key":%q}`, s.admin)))
+	login.Header.Set("X-VPSLens", "1")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, login)
+	if w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+	cookie := w.Result().Cookies()[0]
+	url := "http://localhost/api/health?node=fixture"
+	start := httptest.NewRequest("POST", url, strings.NewReader(`{"Action":"start","Mode":"national","Family":"IPv4","Protocol":"tcp","Token":"fixture-run-0002","Routes":"skip"}`))
+	start.Header.Set("X-VPSLens", "1")
+	start.AddCookie(cookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, start)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	s.health.wait.Wait()
+	get := httptest.NewRequest("GET", url, nil)
+	get.AddCookie(cookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, get)
+	var runs []HealthRun
+	if json.Unmarshal(w.Body.Bytes(), &runs) != nil || len(runs) != 1 || runs[0].State != "complete" || len(runs[0].Results) != 1 ||
+		runs[0].Results[0].Median == nil || len(runs[0].Results[0].Attempts) != 5 {
+		t.Fatal(w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), cat.Targets[0].Address) {
+		t.Fatal("report disclosed endpoint address")
 	}
 }

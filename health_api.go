@@ -17,11 +17,12 @@ import (
 var healthToken = regexp.MustCompile("^[a-zA-Z0-9_-]{16,64}$")
 
 type healthControl struct {
-	ctx     context.Context
-	mu      sync.Mutex
-	current string
-	cancel  context.CancelFunc
-	wait    sync.WaitGroup
+	measurement *healthBatch // internal fixture injection; production uses fixed runner
+	ctx         context.Context
+	mu          sync.Mutex
+	current     string
+	cancel      context.CancelFunc
+	wait        sync.WaitGroup
 }
 
 func (s *server) healthTargets(mode, family, protocol string, ids []string) ([]HealthTarget, error) {
@@ -73,6 +74,16 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if r.URL.Query().Get("summary") == "1" {
+			summary, e := healthSummary(s.db, node)
+			if e != nil {
+				w.WriteHeader(500)
+				return
+			}
+			jsonOut(w, summary)
+			return
+		}
+
 		if r.URL.Query().Get("catalog") == "1" {
 			var list []HealthTarget
 			if c := s.cfg.HealthCatalog; c != nil {
@@ -260,7 +271,11 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		var lk sync.Mutex
 		byID := map[string]HealthMeasurement{}
 		var failure error
-		newHealthBatch().run(ctx, targets, func(m HealthMeasurement) {
+		runner := newHealthBatch()
+		if c.measurement != nil {
+			runner = *c.measurement
+		}
+		runner.run(ctx, targets, func(m HealthMeasurement) {
 			lk.Lock()
 			defer lk.Unlock()
 			if failure != nil {
@@ -289,11 +304,16 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			out.State = "timeout"
 		default:
+			ok := 0
 			for _, m := range out.Results {
-				if m.Status != "success" {
-					out.State = "partial"
-					break
+				if m.Status == "success" {
+					ok++
 				}
+			}
+			if len(out.Results) > 0 && ok == 0 {
+				out.State = "failed"
+			} else if ok < len(out.Results) {
+				out.State = "partial"
 			}
 		}
 		if ctx.Err() == nil {

@@ -190,6 +190,16 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 		job = nil
 	}
 	if r.Method == http.MethodGet {
+		if r.URL.Query().Get("summary") == "1" {
+			summary, e := healthSummary(s.db, node)
+			if e != nil {
+				w.WriteHeader(500)
+				return
+			}
+			jsonOut(w, summary)
+			return
+		}
+
 		if r.URL.Query().Get("catalog") == "1" {
 			var list []HealthTarget
 			if cat := s.cfg.HealthCatalog; cat != nil && now-c.peers[node] <= 30 {

@@ -17,6 +17,8 @@ with sync_playwright() as p:
             assert page.locator("tbody tr").count() == 31
             assert page.locator("tbody td").count() == 93
             assert page.get_by_text("仅为模拟数据，不发送探测。").is_visible()
+            page.get_by_role("button",name="西南 +").click()
+            assert page.get_by_text("云南",exact=True).is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.locator("tbody button").first.click()
             assert page.get_by_role("button", name="关闭详情").is_visible()

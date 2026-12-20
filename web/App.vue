@@ -58,10 +58,12 @@ async function logout() {
 }
 async function refreshExtra() {
   if (locked.value || document.hidden || !name.value) return
-  const [a, b] = await Promise.allSettled([api<Incident[]>('/api/events'), api<Speed[]>('/api/speeds')])
+  const id=name.value
+ const [a,b,h]=await Promise.allSettled([api<Incident[]>('/api/events'),api<Speed[]>('/api/speeds'),demo?Promise.resolve(undefined):api<NonNullable<typeof healthSummary.value>>('/api/health?summary=1&node='+encodeURIComponent(id))])
   if (!locked.value) {
     if (a.status === 'fulfilled') events.value = a.value
     if (b.status === 'fulfilled') speeds.value = b.value
+    if(id===name.value) healthSummary.value=h.status==='fulfilled'?h.value:undefined
   }
 }
 function choose(id: string) {
@@ -72,6 +74,7 @@ function choose(id: string) {
   window.scrollTo(0, 0)
 }
 const healthScroll = ref(0)
+const healthSummary=ref<{State:string;Started:number;Ended:number;Configured:number;Done:number;Failed:number}>()
 function openHealth() { healthScroll.value=window.scrollY; goto('health') }
 function backHealth() { goto('single'); requestAnimationFrame(()=>window.scrollTo(0,healthScroll.value)) }
 const level = ref(0)
@@ -153,6 +156,7 @@ const nodes = ref<NodeInfo[]>([]),
   name = ref(''),
   key = ref(''),
   range = ref('24h')
+watch(name,()=>{healthSummary.value=undefined;void refreshExtra()})
 const current = computed(() => nodes.value.find((n) => n.Name === name.value))
 const hist = ref<HistoryData>(),
   disconnected = ref(false),
@@ -769,7 +773,7 @@ const detail = computed(() => hist.value?.Probe)
             tr('橙色标记表示该时段有探测失败')
           }}</small>
         </section>
-        <section class="card"><button class="link" @click="openHealth">{{ t('网络体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button></section>
+        <section class="card"><button class="link" @click="openHealth">{{ t('网络体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button><small v-if="healthSummary?.State" role="status">{{ healthSummary.State==='running'?t('正在检测','Running')+' '+healthSummary.Done+'/'+healthSummary.Configured:stamp(healthSummary.Ended||healthSummary.Started)+' · '+t('未成功','Not passed')+' '+healthSummary.Failed }}</small></section>
         <Routes
           v-if="name"
           :name="name"

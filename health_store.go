@@ -127,3 +127,34 @@ func interruptHealth(db *sql.DB, node string) error {
 	}
 	return nil
 }
+
+type HealthSummary struct {
+	State                    string
+	Started, Ended           int64
+	Configured, Done, Failed int
+}
+
+func healthSummary(db *sql.DB, node string) (HealthSummary, error) {
+	var b []byte
+	var r HealthRun
+	e := db.QueryRow("SELECT payload FROM health_runs WHERE node=? AND stamp>=? ORDER BY stamp DESC,id LIMIT 1", node, time.Now().Unix()-90*day).Scan(&b)
+	if errors.Is(e, sql.ErrNoRows) {
+		return HealthSummary{}, nil
+	}
+	if e != nil {
+		return HealthSummary{}, e
+	}
+	if e = json.Unmarshal(b, &r); e != nil {
+		return HealthSummary{}, e
+	}
+	v := HealthSummary{State: r.State, Started: r.Started, Ended: r.Ended, Configured: r.Configured}
+	for _, m := range r.Results {
+		if len(m.Attempts) == healthAttempts || r.State != "running" {
+			v.Done++
+			if m.Status != "success" {
+				v.Failed++
+			}
+		}
+	}
+	return v, nil
+}

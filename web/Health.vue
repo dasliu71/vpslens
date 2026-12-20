@@ -33,14 +33,22 @@ const enRegions = 'Beijing Tianjin Hebei Shanxi Inner_Mongolia Liaoning Jilin He
 const regionName=(id:string)=>t(zhRegions[regions.indexOf(id)]||id,enRegions[regions.indexOf(id)]||id)
 const regionList=computed(()=>['JX',...(catalog.value?.Regions||regions).filter(x=>x!=='JX')])
 const carriers=['telecom','unicom','mobile']
+const groups = [ ['华北','North','TJ HE SX NM'], ['东北','Northeast','LN JL HL'], ['华东','East','JS ZJ AH FJ SD'], ['中南','Central & South','HA HB HN GX HI'], ['西南','Southwest','CQ SC GZ YN XZ'], ['西北','Northwest','SN GS QH NX XJ'] ]
+const expanded=ref<string[]>([])
+const featured=['JX','GD','SH','BJ']
+function toggleGroup(k:string){expanded.value=expanded.value.includes(k)?expanded.value.filter(v=>v!==k):[...expanded.value,k]}
+const visibleRegions=computed(()=>new Set([...featured,...groups.filter(g=>expanded.value.includes(g[0])).flatMap(g=>g[2].split(' '))]))
+function heat(r:Result|undefined){return !r?'empty':r.Median==null?'bad':r.Median>=170?'warm':'good'}
+
 let tick=0, mounted=false, seq=0
 function mock() {
  catalog.value={ Regions:regions,Carriers:carriers,Targets:[] }
  const results:Result[]=regions.flatMap((province,i)=>carriers.map((carrier,j)=>{
   const ms=145+i*1.5+j*7
-  return {ID:province+'-'+carrier,Province:province,Carrier:carrier,Protocol:'tcp',Family:'IPv4',Attempts:Array.from({length:5},()=>({MS:ms,Failure:''})),Median:ms,Status:'success'}
- }))
- runs.value=[{ID:'demo',Mode:'national',Family:'IPv4',Protocol:'tcp',State:'complete',Configured:93,Started:1766178300,Ended:1766178360,Results:results,Network:{Congestion:'bbr',DefaultQueue:'fq',TCPReceive:'4096 131072 16777216',TCPSend:'4096 16384 16777216'}}]
+  const silent=province==='BJ' && carrier==='mobile'
+  return {ID:province+'-'+carrier,Province:province,Carrier:carrier,Protocol:'tcp',Family:'IPv4',Attempts:Array.from({length:5},()=>({MS:silent?null:ms,Failure:silent?'timeout':''})),Median:silent?null:ms,Status:silent?'failed':'success'}
+ })).filter(x=>!(x.Province==='YN'&&x.Carrier==='unicom')&&!(x.Province==='NX'&&x.Carrier==='telecom'))
+ runs.value=[{ID:'demo',Mode:'national',Family:'IPv4',Protocol:'tcp',State:'partial',Configured:91,Started:1766178300,Ended:1766178360,Results:results,Network:{Congestion:'bbr',DefaultQueue:'fq',TCPReceive:'4096 131072 16777216',TCPSend:'4096 16384 16777216'}}]
 }
 async function reload(loadCatalog=false) {
  if (demo) {mock();return}
@@ -91,7 +99,7 @@ function delta(r:Result) {
  return (r.Median-other.Median).toFixed(1)+' ms'
 }
 watch(peer,async(n)=>{previous.value='';peerRuns.value=[];if(!n||demo)return;try{const rs=await api<Run[]>('/api/health?node='+encodeURIComponent(n));if(peer.value===n)peerRuns.value=rs}catch{}})
-watch(()=>props.node,()=>{runs.value=[];selected.value='';previous.value='';catalog.value=undefined;details.value=undefined;ids.value=[];batchNodes.value=[];peer.value='';peerRuns.value=[];queries.value=false;bandwidth.value=[];acceptBandwidth.value=false;routes.value='reference';error.value='';if(mounted)void reload(true)})
+watch(()=>props.node,()=>{runs.value=[];selected.value='';previous.value='';catalog.value=undefined;details.value=undefined;ids.value=[];expanded.value=[];batchNodes.value=[];peer.value='';peerRuns.value=[];queries.value=false;bandwidth.value=[];acceptBandwidth.value=false;routes.value='reference';error.value='';if(mounted)void reload(true)})
 watch([mode,protocol,family],()=>{ids.value=[];batchNodes.value=[]})
 onMounted(()=>{mounted=true;void reload(true);if(!demo)tick=window.setInterval(()=>{if(!document.hidden)void reload()},2500)})
 onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
@@ -131,13 +139,13 @@ onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
   <p>{{ name(report.State) }} · {{stamp(report.Started)}} · {{ report.Family }} · {{ report.Protocol==='tcp'?t('TCP 建连','TCP connect'):'ICMP' }}</p>
   <p>{{t('已配置','Configured')}} {{report.Configured}} · {{t('成功','Passed')}} {{report.Results.filter(x=>x.Status==='success').length}} · {{t('未成功','Not passed')}} {{report.Results.filter(x=>x.Status!=='success').length}}<span v-if="report.Mode==='national'"> · {{t('未配','Unconfigured')}} {{93-report.Configured}}</span></p>
   <div class="health-grid">
-  <table v-if="report.Mode==='national'">
+  <div v-if="report.Mode==='national'"><div class="health-regions"><button v-for="g in groups" :key="g[0]" :aria-expanded="expanded.includes(g[0])" @click="toggleGroup(g[0])">{{t(g[0],g[1])}} {{expanded.includes(g[0])?'−':'+'}}</button></div><table>
    <thead><tr><th>{{t('地区','Region')}}</th><th>{{t('电信','Telecom')}}</th><th>{{t('联通','Unicom')}}</th><th>{{t('移动','Mobile')}}</th></tr></thead>
-   <tbody><tr v-for="region in regionList" :key="region"><th scope="row">{{regionName(region)}}</th><td v-for="carrier in carriers" :key="carrier">
+   <tbody><tr v-for="region in regionList" v-show="visibleRegions.has(region)" :key="region"><th scope="row">{{regionName(region)}}</th><td v-for="carrier in carriers" :key="carrier" :class="heat(lookup.get(region+'/'+carrier))">
     <button v-if="lookup.get(region+'/'+carrier)" class="link" @click="details=lookup.get(region+'/'+carrier)">{{lookup.get(region+'/'+carrier)?.Median?.toFixed(1) ?? name(lookup.get(region+'/'+carrier)?.Status||'')}} <small v-if="lookup.get(region+'/'+carrier) && delta(lookup.get(region+'/'+carrier)!)">{{delta(lookup.get(region+'/'+carrier)!)}}</small></button>
     <span v-else>{{t('未配／无结果','Not configured / no result')}}</span>
    </td></tr></tbody>
-  </table>
+  </table></div>
   <ul v-else><li v-for="r in report.Results" :key="r.ID"><button class="link" @click="details=r">{{r.ID}} · {{r.Median==null ? name(r.Status) : r.Median.toFixed(1)+' ms'}} <small v-if="delta(r)">{{delta(r)}}</small></button></li></ul>
   <aside>
    <section v-if="details" aria-live="polite"><h3>{{details.ID}} · {{name(details.Status)}}</h3><ol><li v-for="(a,i) in details.Attempts" :key="i">{{a.MS==null?name(a.Failure):a.MS.toFixed(1)+' ms'}}</li></ol><button @click="details=undefined">{{t('关闭详情','Close details')}}</button></section>
@@ -159,6 +167,6 @@ onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
 </template>
 
 <style scoped>
-.health h2{font-size:1.2rem}.health-controls,.health-report{display:grid;gap:.75rem}.health-controls label{display:inline-flex;flex-wrap:wrap;gap:.35rem;align-items:center}.health button,.health select{min-height:44px}.health table{width:100%;text-align:center;table-layout:fixed;font-size:.85rem}.health th,.health td{padding:.25rem;overflow-wrap:anywhere}.health table .link{overflow-wrap:anywhere;display:block;width:100%}.health small{display:block}
+.health h2{font-size:1.2rem}.health-controls,.health-report{display:grid;gap:.75rem}.health-controls label{display:inline-flex;flex-wrap:wrap;gap:.35rem;align-items:center}.health button,.health select{min-height:44px}.health table{width:100%;text-align:center;table-layout:fixed;font-size:.85rem}.health th,.health td{padding:.25rem;overflow-wrap:anywhere}.health table .link{overflow-wrap:anywhere;display:block;width:100%}.health small{display:block}.health-regions{display:flex;flex-wrap:wrap;gap:.25rem;margin:.3rem 0}.health td{border-radius:.4rem}.health .good{background:#20875c22}.health .warm{background:#ba750226}.health .bad{background:#bf4d3426}.health .empty{opacity:.72}
 @media(min-width:840px){.health-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1rem}.health-controls{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
