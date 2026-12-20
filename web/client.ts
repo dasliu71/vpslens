@@ -10,6 +10,7 @@ export type Device = {
   Probes: Record<string, number | null> | null
   Online: boolean
   CanTrace: boolean
+  Tracing?: boolean
   CanSpeed: boolean
   Role?: string
   Country?: string
@@ -47,6 +48,9 @@ export type Speed = {
   Attempts: number
 }
 export type Route = {
+  Alternate?: 'icmp-reached' | 'icmp-unavailable' | 'icmp-unconfirmed'
+  TCPAt?: number
+  TCPMS?: number
   Label: string
   Reached: boolean
   Family: string
@@ -111,13 +115,15 @@ export async function api<T>(path: string, payload?: unknown): Promise<T> {
     if (r.status === 401) window.dispatchEvent(new Event('locked'))
     if (!r.ok)
       throw Error(
-        r.status === 429
-          ? tr('请求过于频繁，请稍后重试')
-          : r.status === 401
-            ? tr('登录密钥无效或已失效')
-            : r.status === 422
-              ? tr('该节点尚未配置此功能')
-              : tr('请求失败 · ') + r.status,
+        r.status === 409 && path.startsWith('/api/routes?')
+          ? tr('已有回程检测正在进行，结果将自动更新')
+          : r.status === 429
+            ? tr('请求过于频繁，请稍后重试')
+            : r.status === 401
+              ? tr('登录密钥无效或已失效')
+              : r.status === 422
+                ? tr('该节点尚未配置此功能')
+                : tr('请求失败 · ') + r.status,
       )
     if (r.status === 204 || r.status === 202) return undefined as T
     return await r.json()

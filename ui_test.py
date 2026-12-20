@@ -72,6 +72,7 @@ def test():
                     db.executemany('insert or ignore into samples values(?,?,?,?,?,?,?)',generate())
                     for idx,label in enumerate(['示例电信','示例联通','示例移动']):
                         route=dict(Label=label,At=end,Family='IPv4',Path=['电信 CN2','联通 9929','移动 CMIN2'][idx],Confidence='较高',Reached=True,Hops=[])
+                        if idx==0:route['Alternate']='icmp-reached'
                         db.execute('insert or replace into traces values(?,?,?,?,?)',(node,label,end,route['Path'],json.dumps(route)))
                 page.reload()
                 page.wait_for_selector('.hostcard')
@@ -93,6 +94,15 @@ def test():
                 page.wait_for_selector('.routes details')
                 assert page.locator('.bottom').count()==0
                 page.screenshot(path='screenshots/01_首页_模拟数据.png',full_page=True)
+                route_card=page.locator('.routes')
+                assert '21:00' in route_card.inner_text()
+                traced=route_card.locator('details').filter(has=page.locator('p',has_text='ICMP 补测')).first
+                traced.locator('summary').click()
+                assert 'UDP 未确认终点' in traced.inner_text()
+                for period in ('7 天','30 天'):
+                    traced.get_by_role('button',name=period,exact=True).click()
+                    traced.locator('.smallrow',has_text='ICMP').first.wait_for()
+                traced.locator('summary').click()
                 page.locator('.probe').first.click()
                 page.wait_for_selector('.plot')
                 assert page.locator('nav .chosen').inner_text()=='24 小时'

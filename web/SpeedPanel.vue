@@ -53,7 +53,7 @@ async function copyReport() {
   if (!s?.Failure) return
   try {
     await navigator.clipboard.writeText(
-      'VPSLens 6.1.0 · ' + s.Mode + ' · ' + diagnostic(s.Failure) + ' · ' + s.Errors + '/' + s.Attempts,
+      'VPSLens 6.2.0 · ' + s.Mode + ' · ' + diagnostic(s.Failure) + ' · ' + s.Errors + '/' + s.Attempts,
     )
     copied.value = true
   } catch {

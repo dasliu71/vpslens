@@ -208,8 +208,8 @@ const messages: Record<string, string> = {
   '回程　': 'Routes · ',
   没有匹配的节点: 'No matching servers',
   回程记录读取失败: 'Could not load routes',
-  '已请求重测，完成后自动更新。每 5 分钟可发起一次。':
-    'Requested. Results will refresh automatically. Wait 5 minutes between requests.',
+  '已有回程检测正在进行，结果将自动更新':
+    'A route check is in progress. Results refresh automatically.',
   请求失败: 'Request failed',
   回程线路: 'Outbound routes',
   检测中: 'Checking',

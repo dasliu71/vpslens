@@ -34,9 +34,9 @@ type control struct {
 	loginWindow int64
 	misses      int
 	pending     map[string]bool
-	lastJobs    map[string]int64
-	ctx         *routeWorker
-	meter       meter
+
+	ctx   *routeWorker
+	meter meter
 }
 
 func validOrigin(v string) bool {

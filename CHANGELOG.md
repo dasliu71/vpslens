@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.2.0 · On-demand return routes
+
+- Run a baseline for newly configured targets on the hub, then check daily at 21:00 UTC+8. Start another check whenever idle. The minute probe schedule and five-second host updates are unchanged.
+- Retry unconfirmed UDP routes with independent ICMP traces where Linux permits ping sockets. Keep protocols separate. Distinguish same-IP TCP service availability from route completion.
+- Inspect daily route snapshots over 7 or 30 days. Use matching origin ASNs for additional backbone ranges. Compare consecutive results only within the same protocol.
+- Upgrade the hub before agents. Keep the existing database, credentials and configuration. Back up the stopped service before upgrading.
+
+首次配置本机回程目标自动首测，此后每天北京时间 21 点检测，空闲时可随时手动重测。新增 ICMP 补测、同一 IP 的 TCP 可达性提示和 7 天、30 天回程记录。实时刷新与分钟探测不变。
+
 ## 6.1.0 · Mobile dashboard, traffic calibration and network diagnostics
 
 The public version now follows the original project's 6.x numbering after 1.0.0-rc.1. Back up the complete state directory, key, config and unit before upgrading. Preserve the node name, database path and port. Upgrade agents alongside the hub for upload acknowledgements.

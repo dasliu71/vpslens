@@ -704,6 +704,7 @@ const detail = computed(() => hist.value?.Probe)
           v-if="name"
           :name="name"
           :enabled="!!current?.CanTrace"
+          :running="!!current?.Tracing"
           :count="current?.Info.TraceCount ?? 0"
         />
         <SpeedPanel
@@ -790,7 +791,7 @@ const detail = computed(() => hist.value?.Probe)
         </p>
         <p>{{ tr('目标、套餐、到期日由服务器本地配置管理。此页面只保存本机外观偏好。') }}</p>
         <div class="row">
-          <small>VPSLens 6.1.0</small
+          <small>VPSLens 6.2.0</small
           ><button class="link" v-if="!demo" @click="logout">{{ tr('退出登录') }}</button>
         </div>
         <p v-if="authError" class="bad">{{ authError }}</p>

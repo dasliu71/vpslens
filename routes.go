@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -77,6 +78,12 @@ type Hop struct {
 	MS       *float64
 }
 type Trace struct {
+	// Only the selected method owns Hops. Never splice two routes.
+	Alternate string `json:",omitempty"`
+
+	TCPAt int64    `json:",omitempty"`
+	TCPMS *float64 `json:",omitempty"`
+
 	Label, Family    string
 	At               int64
 	Reached          bool
@@ -183,6 +190,20 @@ func (t *Trace) summarize() {
 			}
 			break
 		}
+		// Broader ranges are shared across networks. Require the expected
+		// origin as well, and ignore unrelated allocations in the same /16.
+		if h.Evidence == "" && ip.Is4() {
+			octets := ip.As4()
+			switch {
+			case octets[0] == 202 && octets[1] == 97 && h.AS == 4134:
+				seg = "163"
+			case octets[0] == 219 && octets[1] == 158 && h.AS == 4837:
+				seg = "AS4837"
+			}
+			if seg != "" {
+				h.Evidence = seg + " · ASN + CIDR"
+			}
+		}
 		if h.Evidence == "" {
 			switch h.AS {
 			case 4809, 9929, 58807, 58453, 10099, 23764:
@@ -228,7 +249,7 @@ func repeats(out []Trace) {
 			latest[k] = i
 		}
 		first := &out[latest[k]]
-		if counts[k] < 3 && first.Repeat == counts[k] && !t.Conflict && !first.Conflict && t.Reached && first.Reached && t.Error == "" && first.Error == "" && t.Segment != "" && first.Segment == t.Segment {
+		if counts[k] < 3 && first.Repeat == counts[k] && !t.Conflict && !first.Conflict && t.Reached && first.Reached && t.Error == "" && first.Error == "" && t.Segment != "" && first.method() == t.method() && first.Segment == t.Segment {
 			first.Repeat++
 		}
 		counts[k]++
@@ -281,6 +302,9 @@ func echo(ip netip.Addr) (*float64, error) {
 // The UDP socket only targets a locally configured public IP, with a fixed
 // diagnostic destination port. Linux returns ICMP diagnostics via MSG_ERRQUEUE.
 func trace(ctx context.Context, label string, ip netip.Addr) (t Trace) {
+	return traceMethod(ctx, label, ip, false)
+}
+func traceMethod(ctx context.Context, label string, ip netip.Addr, ping bool) (t Trace) {
 	t.Label = label
 	t.At = time.Now().Unix()
 	t.Family = "IPv4"
@@ -295,7 +319,16 @@ func trace(ctx context.Context, label string, ip netip.Addr) (t Trace) {
 		family, level, ttlOpt, errOpt = unix.AF_INET6, unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS, unix.IPV6_RECVERR
 		target = &unix.SockaddrInet6{Addr: ip.As16(), Port: 33434}
 	}
-	fd, e := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	proto := 0
+	var kind, reply icmp.Type = ipv4.ICMPTypeEcho, ipv4.ICMPTypeEchoReply
+	if ping {
+		proto = unix.IPPROTO_ICMP
+		if ip.Is6() {
+			proto = unix.IPPROTO_ICMPV6
+			kind, reply = ipv6.ICMPTypeEchoRequest, ipv6.ICMPTypeEchoReply
+		}
+	}
+	fd, e := unix.Socket(family, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, proto)
 	if e != nil {
 		t.Error = "无法创建诊断套接字"
 		return
@@ -309,6 +342,13 @@ func trace(ctx context.Context, label string, ip netip.Addr) (t Trace) {
 	// Retry at most four missing hops once on the same socket. The
 	// payload distinguishes delayed responses from the second attempt.
 	retries := 4
+	var nonce [12]byte
+	events := int16(unix.POLLERR)
+	if ping {
+		retries = 0
+		rand.Read(nonce[:])
+		events |= unix.POLLIN
+	}
 	for ttl := 1; ttl <= 32 && ctx.Err() == nil; ttl++ {
 		h := Hop{TTL: ttl}
 		if unix.SetsockoptInt(fd, level, ttlOpt, ttl) != nil {
@@ -324,13 +364,22 @@ func trace(ctx context.Context, label string, ip netip.Addr) (t Trace) {
 				retries--
 			}
 			start := time.Now()
-			if _, e = unix.Write(fd, []byte{byte(ttl), 86, 80, 83, attempt}); e != nil {
+			packet := []byte{byte(ttl), 86, 80, 83, attempt}
+			if ping {
+				msg := icmp.Message{Type: kind, Body: &icmp.Echo{Seq: ttl, Data: nonce[:]}}
+				packet, e = msg.Marshal(nil)
+				if e != nil {
+					t.Error = "本机发送失败"
+					return
+				}
+			}
+			if _, e = unix.Write(fd, packet); e != nil {
 				t.Error = "本机发送失败"
 				return
 			}
 			for time.Since(start) < 800*time.Millisecond {
 				timeout := int(time.Until(start.Add(800 * time.Millisecond)).Milliseconds())
-				poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLERR}}
+				poll := []unix.PollFd{{Fd: int32(fd), Events: events}}
 				n, e := unix.Poll(poll, max(1, timeout))
 				if e == unix.EINTR {
 					continue
@@ -338,11 +387,32 @@ func trace(ctx context.Context, label string, ip netip.Addr) (t Trace) {
 				if n <= 0 {
 					break
 				}
+				if ping && poll[0].Revents&unix.POLLIN != 0 {
+					size, err := unix.Read(fd, data)
+					if err == nil {
+						msg, err := icmp.ParseMessage(proto, data[:size])
+						if err != nil || msg.Type != reply {
+							continue
+						}
+						body, ok := msg.Body.(*icmp.Echo)
+						if !ok || body.Seq != ttl || !bytes.Equal(body.Data, nonce[:]) {
+							continue
+						}
+						h.Address = ip.String()
+						h.MS = number(float64(time.Since(start)) / 1e6)
+						t.Reached, stop = true, true
+						break
+					}
+				}
 				l, m, _, _, e := unix.Recvmsg(fd, data, oob, unix.MSG_ERRQUEUE|unix.MSG_DONTWAIT)
 				if e != nil {
 					break
 				}
-				if (l > 0 && int(data[0]) != ttl) || (l >= 5 && data[4] != attempt) {
+				if ping {
+					if l < 8 || int(binary.BigEndian.Uint16(data[6:8])) != ttl {
+						continue
+					}
+				} else if (l > 0 && int(data[0]) != ttl) || (l >= 5 && data[4] != attempt) {
 					continue
 				}
 				controls, _ := unix.ParseSocketControlMessage(oob[:m])
@@ -364,7 +434,7 @@ func trace(ctx context.Context, label string, ip netip.Addr) (t Trace) {
 					}
 					h.Address = a.String()
 					h.MS = number(float64(time.Since(start)) / 1e6)
-					if a == ip {
+					if a == ip && !ping {
 						t.Reached = true
 						stop = true
 					}
@@ -394,54 +464,131 @@ type routeWorker struct {
 func newWorker() *routeWorker {
 	return &routeWorker{request: make(chan struct{}, 1), out: make(chan Trace, 12)}
 }
-func (w *routeWorker) trigger() {
-	if !w.running.Load() {
-		select {
-		case w.request <- struct{}{}:
-		default:
+func (t Trace) method() string {
+	if t.Alternate == "icmp-reached" {
+		return "ICMP"
+	}
+	return "UDP"
+}
+
+func chooseRoute(udp, alt Trace) Trace {
+	if udp.Reached {
+		return udp
+	}
+	switch {
+	case alt.Reached:
+		alt.At = udp.At
+		alt.Alternate = "icmp-reached"
+		return alt
+	case alt.Error != "":
+		udp.Alternate = "icmp-unavailable"
+	default:
+		udp.Alternate = "icmp-unconfirmed"
+	}
+	return udp
+}
+
+func diagnose(ctx context.Context, label string, dst netip.Addr) Trace {
+	primary := trace(ctx, label, dst)
+	if primary.Reached || ctx.Err() != nil {
+		return primary
+	}
+	return chooseRoute(primary, traceMethod(ctx, label, dst, true))
+}
+
+func (w *routeWorker) trigger() bool {
+	if !w.running.CompareAndSwap(false, true) {
+		return false
+	}
+	w.request <- struct{}{}
+	return true
+}
+
+// A fresh hub or a newly configured label needs a baseline. Old databases
+// already carry the evidence, including partial and unavailable results.
+func (s *server) firstRoutes() {
+	for key := range s.cfg.Returns {
+		var seen int
+		err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM traces WHERE node=? AND label=?)", s.cfg.Name, key).Scan(&seen)
+		if err != nil {
+			log.Print("route history unavailable")
+			return
+		}
+		if seen == 0 {
+			s.ctx.trigger()
+			return
 		}
 	}
 }
+
+func nextRoute(now time.Time) time.Time {
+	local := now.In(time.FixedZone("UTC+8", 8*3600))
+	next := time.Date(local.Year(), local.Month(), local.Day(), 21, 0, 0, 0, local.Location())
+	if !next.After(now) {
+		next = next.AddDate(0, 0, 1)
+	}
+	return next
+}
+
 func (w *routeWorker) loop(ctx context.Context, c Config) {
 	if len(c.Returns) == 0 {
 		return
 	}
-	w.trigger()
-	tick := time.NewTicker(30 * time.Second)
-	defer tick.Stop()
-	last := ""
+	timer := time.NewTimer(time.Until(nextRoute(time.Now())))
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case stamp := <-tick.C:
-			t := stamp.UTC().Add(8 * time.Hour)
-			key := t.Format("2006010215")
-			if (t.Hour()%6 == 0 || t.Hour() == 21) && t.Minute() == 0 && key != last {
-				last = key
-				w.trigger()
-			}
+		case <-timer.C:
+			timer.Reset(time.Until(nextRoute(time.Now())))
+			w.trigger()
 		case <-w.request:
-			w.running.Store(true)
-			for k, dest := range c.Returns {
-				if ctx.Err() != nil {
-					return
-				}
-				item := trace(ctx, k, netip.MustParseAddr(dest))
-				if c.Endpoint != "" {
-					item.prepareUpload()
-				}
-				select {
-				case w.out <- item:
-				case <-ctx.Done():
-					return
-				}
-			}
-			w.running.Store(false)
+			// Keep the scheduler responsive while probes are running.
+			go w.batch(ctx, c)
 		}
 	}
 }
+func (w *routeWorker) batch(ctx context.Context, c Config) {
+	defer w.running.Store(false)
+	var wg sync.WaitGroup
+	limit := make(chan struct{}, 3)
+	for k, dest := range c.Returns {
+		if ctx.Err() != nil {
+			break
+		}
+		limit <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-limit }()
+			item := diagnose(ctx, k, netip.MustParseAddr(dest))
+			if c.Endpoint != "" {
+				item.prepareUpload()
+			}
+			select {
+			case w.out <- item:
+			case <-ctx.Done():
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func (t Trace) valid(now int64) bool {
+	switch t.Alternate {
+	case "":
+	case "icmp-reached":
+		if !t.Reached {
+			return false
+		}
+	case "icmp-unavailable", "icmp-unconfirmed":
+		if t.Reached {
+			return false
+		}
+	default:
+		return false
+	}
 	if !label.MatchString(t.Label) || t.At > now+10 || t.At < now-600 || len(t.Hops) > 32 || len(t.Error) > 128 || (t.Family != "IPv4" && t.Family != "IPv6") {
 		return false
 	}
@@ -457,7 +604,46 @@ func (t Trace) valid(now int64) bool {
 	}
 	return true
 }
+
+// Attach only a recent successful probe to the exact same literal
+// destination. Labels alone and DNS names do not establish identity.
+// saveTrace runs inside accept under s.mu. No new network traffic.
+func (s *server) correlateTCP(id string, t *Trace) {
+	t.TCPAt, t.TCPMS = 0, nil
+	if id != s.cfg.Name || t.Reached {
+		return
+	}
+	dst, e := netip.ParseAddr(s.cfg.Returns[t.Label])
+	if e != nil {
+		return
+	}
+	n := s.nodes[id]
+	if n.Checked == 0 || n.Checked < t.At-90 || n.Checked > t.At+90 {
+		return
+	}
+	var matched *float64
+	for key, target := range s.cfg.Targets {
+		host, _, err := net.SplitHostPort(target)
+		if err != nil {
+			continue
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil || ip.Unmap() != dst.Unmap() {
+			continue
+		}
+		if ms := n.Probes["tcp/"+key]; ms != nil {
+			if matched != nil {
+				return
+			}
+			matched = ms
+		}
+	}
+	if matched != nil {
+		t.TCPAt, t.TCPMS = n.Checked, matched
+	}
+}
 func (s *server) saveTrace(id string, t Trace) error {
+	s.correlateTCP(id, &t)
 	t.Hops = append([]Hop(nil), t.Hops...)
 	if id == s.cfg.Name {
 		t.identify()
@@ -479,6 +665,7 @@ func (s *server) saveTrace(id string, t Trace) error {
 		return e
 	}
 	var a []string
+	method := t.method()
 	for rows.Next() {
 		var v []byte
 		if e = rows.Scan(&v); e != nil {
@@ -490,6 +677,9 @@ func (s *server) saveTrace(id string, t Trace) error {
 		if err := json.Unmarshal(v, &past); err != nil {
 			rows.Close()
 			return err
+		}
+		if past.method() != method {
+			break
 		}
 		past.summarize()
 		a = append(a, past.signature())
@@ -513,21 +703,36 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(422)
 			return
 		}
-		now := time.Now().Unix()
-		if now-s.lastJobs[id] < 300 {
-			w.WriteHeader(429)
-			return
-		}
-		s.lastJobs[id] = now
 		if id == s.cfg.Name {
-			s.ctx.trigger()
+			if !s.ctx.trigger() {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
 		} else {
+			if s.pending[id] {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
 			s.pending[id] = true
 		}
 		w.WriteHeader(202)
 		return
 	}
-	rows, e := s.db.Query("SELECT payload FROM traces WHERE node=? ORDER BY stamp DESC LIMIT 60", id)
+	query := "SELECT payload FROM traces WHERE node=? ORDER BY stamp DESC LIMIT 60"
+	args := []any{id}
+	history := r.URL.Query().Get("history")
+	if history != "" {
+		if !label.MatchString(history) {
+			w.WriteHeader(400)
+			return
+		}
+		// One bounded snapshot per UTC+8 calendar day, including today.
+		query = `SELECT payload FROM traces WHERE node=? AND label=? AND stamp IN
+          (SELECT max(stamp) FROM traces WHERE node=? AND label=? AND stamp>=?
+           GROUP BY (stamp+28800)/86400) ORDER BY stamp DESC LIMIT 30`
+		args = []any{id, history, id, history, (time.Now().Unix()+28800)/86400*86400 - 28800 - 29*86400}
+	}
+	rows, e := s.db.Query(query, args...)
 	if e != nil {
 		log.Print(e)
 		w.WriteHeader(500)
@@ -543,6 +748,9 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		t.mask()
 		t.summarize()
+		if history != "" {
+			t.Hops = nil
+		}
 		out = append(out, t)
 	}
 	repeats(out)

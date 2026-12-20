@@ -29,7 +29,7 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-const version = "6.1.0"
+const version = "6.2.0"
 
 type Config struct {
 	Options
@@ -102,6 +102,7 @@ type Node struct {
 	Online                   bool
 	Unavailable              []string
 	Info                     HostInfo
+	Tracing                  bool
 	CanSpeed, CanTrace       bool
 	Price, Region            string
 }
@@ -116,7 +117,7 @@ type server struct {
 }
 
 func newServer(db *sql.DB, c Config) *server {
-	s := &server{control: control{ctx: newWorker(), pending: map[string]bool{}, lastJobs: map[string]int64{}}, db: db, cfg: c, nodes: map[string]Node{}}
+	s := &server{control: control{ctx: newWorker(), pending: map[string]bool{}}, db: db, cfg: c, nodes: map[string]Node{}}
 	for id := range c.Agents {
 		s.nodes[id] = Node{Name: id}
 	}
@@ -196,6 +197,14 @@ func (s *server) accept(id string, r Report) error {
 	if len(r.Minute) > 0 {
 		n.committed = r.At
 	}
+	if id != s.cfg.Name && n.Info.TraceCount == 0 && r.Info.TraceCount > 0 && r.Trace == nil {
+		var seen int
+		if s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM traces WHERE node=?)", id).Scan(&seen) == nil && seen == 0 {
+			s.guard.Lock()
+			s.pending[id] = true
+			s.guard.Unlock()
+		}
+	}
 	n.Info = r.Info
 	n.Uptime = r.Uptime
 	n.Live = r.Live
@@ -211,6 +220,7 @@ func (s *server) list(now int64) []Node {
 		n.Online = n.At != 0 && now-n.At <= 20
 		n.CanSpeed = n.Name == s.cfg.Name || s.cfg.SpeedOrigins[n.Name] != ""
 		n.CanTrace = n.Info.TraceCount > 0
+		n.Tracing = n.Name == s.cfg.Name && (s.ctx.running.Load() || len(s.ctx.out) > 0)
 		n.Price = s.cfg.Plans[n.Name].Price
 		plan := s.cfg.Plans[n.Name]
 		n.Region, n.Bandwidth, n.Role, n.Country, n.AutoRenew = plan.Region, plan.Bandwidth, plan.Role, plan.Country, plan.AutoRenew
@@ -391,6 +401,7 @@ func run(ctx context.Context, c Config, path string, port int) error {
 		return e
 	}
 	c.worker = s.ctx
+	s.firstRoutes()
 	log.Print("Local access key file: ", path+".key")
 	h := http.Server{Handler: s.handler(), ReadTimeout: 25 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 35 * time.Second, MaxHeaderBytes: 8192}
 	ctx, cancel := context.WithCancel(ctx)
