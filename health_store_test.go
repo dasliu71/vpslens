@@ -74,7 +74,7 @@ func TestLegacyMixedReportRechecksCachedVerdict(t *testing.T) {
 	}
 	before := raw()
 	got, err := findHealth(db, "hub", r.ID, false)
-	if err != nil || got.State != "failed" || got.Stats.Failed != 2 || got.Stats.Unconfirmed != 1 {
+	if err != nil || got.State != "partial" || got.Stats.Failed != 1 || got.Stats.Unconfirmed != 1 {
 		t.Fatal(got, err)
 	}
 	home, err := healthSummary(db, "hub")

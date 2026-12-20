@@ -82,7 +82,7 @@ func expire(db *sql.DB, t time.Time) error {
 	if err != nil {
 		return err
 	}
-	for _, q := range []string{"DELETE FROM sessions WHERE expires<=?", "DELETE FROM speeds WHERE stamp<?", "DELETE FROM traces WHERE stamp<?", "DELETE FROM events WHERE stop>0 AND stop<?"} {
+	for _, q := range []string{"DELETE FROM sessions WHERE expires<=?", "DELETE FROM traces WHERE stamp<?", "DELETE FROM events WHERE stop>0 AND stop<?"} {
 		cutoff := t.Unix() - 90*day
 		if q == "DELETE FROM sessions WHERE expires<=?" {
 			cutoff = t.Unix()

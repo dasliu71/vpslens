@@ -60,7 +60,8 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.locator("input[type=password]").fill(Path(work, "vpslens.db.key").read_text().strip())
         page.locator("form button").click()
         page.locator(".hostcard", has_text=peers[0]).click()
-        page.get_by_role("button", name="网络体检 · 查看报告或选择项目 ›").click()
+        page.get_by_role("button", name="网络质量体检 · 查看报告或选择项目 ›").click()
+        page.get_by_role("button", name="选择体检项目").click()
         page.get_by_label(peers[1], exact=True).check()
         requests = []
         page.on("request", lambda r: requests.append(r.post_data_json) if "/api/health?" in r.url and r.method=="POST" else None)
@@ -83,6 +84,7 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.get_by_role("button", name="停止并保留").click()
         page.get_by_role("button", name="删除报告").click()
         page.get_by_role("button", name="确认删除").click()
+        page.get_by_role("button", name="选择体检项目").click()
         page.get_by_role("button", name="开始体检").wait_for()
         assert requests[-2:] == [{"Action":"cancel","ID":run["ID"]},{"Action":"delete","ID":run["ID"]}]
         assert page.request.get(base+"/api/health?node="+peers[0]).json()==[]
@@ -139,7 +141,8 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.route("**/api/health?node=fixture-hub&catalog=1",add_form_fields)
         page.get_by_role("button",name="‹ 返回").click()
         page.locator("h1 select").select_option(label="fixture-hub")
-        page.get_by_role("button",name="网络体检 · 查看报告或选择项目 ›").click()
+        page.get_by_role("button",name="网络质量体检 · 查看报告或选择项目 ›").click()
+        page.get_by_role("button", name="选择体检项目").click()
         page.get_by_label("回程路径").select_option("deep")
         page.get_by_label("synthetic-return").check()
         page.get_by_label("带宽 · synthetic-bandwidth").check()

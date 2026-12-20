@@ -7,7 +7,7 @@ const emit = defineEmits<{ back: [] }>()
 type Sample = { MS: number | null; Failure: string }
 type Result = { ID: string; Province: string; Carrier: string; Protocol: string; Family: string; Attempts: Sample[]; Median: number | null; Status: string; Finished?:boolean; ValidSamples?:number }
 type Network = { Congestion: string; DefaultQueue: string; TCPReceive: string; TCPSend: string }
-type Path = { Observations?:Path["Trace"][]; ID: string; Mode:string; Source?:string; Status:string; Tier:string; Trace?: { At?:number; Reached:boolean; Visible:number; Alternate:string; Segment:string; Tail:string; Attempts?: {Method:string; Status:string; Visible:number}[]; LegacyEvidence?:{Source:string;Revision:string}; Reinterpretation?:{InterpretedAt:number; Details:{Entrance:string;Source:string;Revision:string;Conflict:boolean}}; Details?: {International:string; Entrance:string; Access:string; LastVisible?:string; Source:string; Revision?:string; Conflict:boolean} } }
+type Path = { CacheError?:boolean; Observations?:Path["Trace"][]; ID: string; Mode:string; Source?:string; Status:string; Tier:string; Trace?: { Quality?:import("./client").Quality; Hops?:{TTL:number;Address:string;AS:number;MS:number|null}[]; At?:number; Reached:boolean; Visible:number; Alternate:string; Segment:string; Tail:string; Attempts?: {Method:string; Status:string; Visible:number}[]; LegacyEvidence?:{Source:string;Revision:string}; Reinterpretation?:{InterpretedAt:number; Details:{Entrance:string;Source:string;Revision:string;Conflict:boolean}}; Details?: {International:string; Entrance:string; Access:string; LastVisible?:string; Source:string; Revision?:string; Conflict:boolean} } }
 type ExternalResult={Kind:string;ID:string;Region:string;Status:string;Family?:string;Protocol?:string;MeasuredAt?:number;Mapping?:string;BGP?:{Prefix:string;Origin:number};Speed?:{DownloadBytes:number;UploadBytes:number;DownloadMS:number;UploadMS:number}}
 type Run = { Stats?:{Done:number; Failed:number; Configured:number; Unexecuted?:number; Budget?:number; Unconfirmed?:number}; SelectedIDs?:string[]; Coverage?:{Province:string; Carrier:string}[]; Batch?:string; TargetSet?:string; Paths?:Path[]; External?:ExternalResult[]; ID: string; Mode: string; Family: string; Protocol: string; State: string; Configured: number; CatalogVersion?: string; Started: number; Ended: number; Results: Result[]; Network: Network }
 type Target = { ID: string; Alias: string; Province: string; Carrier: string; Protocol: string; Family: string }
@@ -29,7 +29,7 @@ const comparing = computed(() => (peer.value?peerRuns.value:runs.value).find(r=>
 const comparable = computed(()=>{const a=report.value,b=comparing.value;return !!(a?.TargetSet && b?.TargetSet && a.TargetSet===b.TargetSet && b.Family===a.Family && b.Protocol===a.Protocol && (!peer.value || !!a.Batch && a.Batch===b.Batch && Math.abs(a.Started-b.Started)<=300))})
 const lookup = computed(() => new Map(report.value?.Results.filter(r=>r.Province&&r.Carrier).map(r=>[r.Province+'/'+r.Carrier,r]) || []))
 const status: Record<string,[string,string]> = {
- 'not-run':['未执行','Not run'],
+ 'no-history':['无可用记录，未检测','No reusable trace'],'not-run':['未执行','Not run'],
  'storage-pending':['结果待写入数据库','Awaiting database write'], 'transport-interrupted':['传输中断','Transport interrupted'], running:['正在检测','Running'], complete:['完成','Complete'], partial:['部分完成','Partial'], failed:['失败','Failed'], success:['成功','Passed'], cancelled:['已取消','Cancelled'], timeout:['超时','Timed out'], interrupted:['已中断','Interrupted'], insufficient:['样本不足','Too few samples'], refused:['连接被拒绝','Connection refused'], permission:['权限不足','Permission denied'], unavailable:['无法检测','Unavailable'], unapproved:['未获准','Not approved'], referenced:['引用历史','Reused history'], reached:['已到达','Reached'], unconfirmed:['终点未确认','Endpoint unconfirmed'], budget:['流量预算不足','Budget exceeded']
 }
 const name = (s:string) => status[s] ? t(...status[s]) : s
@@ -48,7 +48,7 @@ function eligible(r?:Result){return !!r && r.Status==='success' && r.Attempts.le
 function resultText(r:Result){
  return eligible(r)&&r.Median!=null ? r.Median.toFixed(1)+' ms' : name(r.Status)+' · '+r.Attempts.length+'/5'
 }
-function heat(r:Result|undefined){return !r?'empty':!eligible(r)||r.Median==null?'bad':r.Median>=170?'warm':'good'}
+function heat(r:Result|undefined){return !r?'empty':!eligible(r)||r.Median==null?'bad':r.Median>=200?'warm':r.Median>=150?'mid':'good'}
 
 let tick=0, mounted=false, seq=0
 function mock() {
@@ -116,7 +116,7 @@ async function startBatch(calls:{node:string;payload:Record<string,unknown>}[],u
 function exportReport() {
  const r=report.value
  if(!r)return
- const safe={Mode:r.Mode,Family:r.Family,Protocol:r.Protocol,State:r.State,Stats:r.Stats,Started:r.Started,Ended:r.Ended,LatencyTargets:r.Configured,MatrixCoverage:r.Coverage?.length,Network:r.Network,Results:r.Results.map(({ID,...rest})=>rest),Paths:r.Paths?.map(x=>({Mode:x.Mode,Source:x.Source,Status:x.Status,Tier:x.Tier,ObservedAt:x.Trace?.At,Visible:x.Trace?.Visible,Attempts:x.Trace?.Attempts})),External:r.External?.map(x=>({Kind:x.Kind,Region:x.Region,Status:x.Status,Family:x.Family,Protocol:x.Protocol,MeasuredAt:x.MeasuredAt,Mapping:x.Mapping,Origin:x.BGP?.Origin,Speed:x.Speed}))}
+ const safe={Mode:r.Mode,Family:r.Family,Protocol:r.Protocol,State:r.State,Stats:r.Stats,Started:r.Started,Ended:r.Ended,LatencyTargets:r.Configured,MatrixCoverage:r.Coverage?.length,Network:r.Network,Results:r.Results.map(({ID,...rest})=>rest),Paths:r.Paths?.map(x=>({Mode:x.Mode,Source:x.Source,Status:x.Status,Quality:x.Trace?.Quality,Tier:x.Tier,ObservedAt:x.Trace?.At,Visible:x.Trace?.Visible,Attempts:x.Trace?.Attempts})),External:r.External?.map(x=>({Kind:x.Kind,Region:x.Region,Status:x.Status,Family:x.Family,Protocol:x.Protocol,MeasuredAt:x.MeasuredAt,Mapping:x.Mapping,Origin:x.BGP?.Origin,Speed:x.Speed}))}
  previewKey.value={node:props.node,id:r.ID}
  preview.value=JSON.stringify(safe,null,2)
 }
@@ -139,6 +139,26 @@ watch(()=>props.node,()=>{runs.value=[];selected.value='';previous.value='';cata
 watch([mode,protocol,family],()=>{ids.value=[];routeIDs.value=[];batchNodes.value=[]})
 onMounted(()=>{mounted=true;void reload(true);if(!demo)tick=window.setInterval(()=>{if(!document.hidden)void reload()},2500)})
 onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
+
+const tab=ref(0), showForm=ref(false), order=ref('all')
+const tabs=[t('概览','Home'),t('延迟','RTT'),t('回程','Routes'),t('测速','Speed'),t('网络','Info')]
+const externalRows=computed(()=>(report.value?.External||[]).filter(x=>(x.Kind==='bandwidth')===(tab.value===3)))
+const rate=(bytes:number,ms:number)=>ms>0?(bytes*0.008/ms).toFixed(1):'—'
+function sampleStats(r:Result){
+ const a=r.Attempts.flatMap(x=>x.MS==null?[]:[x.MS])
+ if(!a.length)return t('无有效样本','No valid samples')
+ const jitter=a.slice(1).reduce((n,x,i)=>n+Math.abs(x-a[i]!),0)
+ a.sort((x,y)=>x-y)
+ return [t('平均','Mean')+' '+(a.reduce((x,y)=>x+y,0)/a.length).toFixed(1),'Min '+a[0]!.toFixed(1),'Max '+a[a.length-1]!.toFixed(1),'P95 '+a[Math.ceil(.95*a.length)-1]!.toFixed(1),t('抖动','Jitter')+' '+(a.length>1?(jitter/(a.length-1)).toFixed(1):'—')].join(' · ')+' ms'
+}
+const ordered=computed(()=>{
+ const rank=(id:string)=>Math.max(...carriers.map(c=>lookup.value.get(id+'/'+c)?.Median??-1))
+ const a=regionList.value
+ if(tab.value!==1)return a
+ if(order.value==='slow')return [...a].sort((x,y)=>rank(y)-rank(x))
+ return order.value==='issues'?a.filter(id=>rank(id)>=200||carriers.some(c=>!eligible(lookup.value.get(id+'/'+c)))):a
+})
+watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
 </script>
 
 <template>
@@ -147,7 +167,7 @@ onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
  <p v-if="demo">{{ t('仅为模拟数据，不发送探测。','Simulated data only. No probes are sent.') }}</p>
  <p v-if="error" class="bad" role="alert">{{ error }}</p>
  <button v-if="failedBatch.length" :disabled="waiting" @click="submit('retry-batch')">{{t('仅重试未启动节点','Retry only nodes that did not start')}}</button>
- <form v-if="!demo && !running && (!catalog?.Remote || catalog?.Ready)" class="health-controls" @submit.prevent="submit('start')">
+<button class="link" v-if="!demo&&!running" @click="showForm=!showForm">{{showForm?t('收起选项','Hide options'):t('选择体检项目','Configure check')}}</button> <form v-if="showForm&&!demo && !running && (!catalog?.Remote || catalog?.Ready)" class="health-controls" @submit.prevent="submit('start')">
   <label>{{ t('模式','Mode') }}<select v-model="mode"><option v-if="!catalog?.Remote" value="common">{{ t('常用目标','Common targets') }}</option><option value="national">{{ t('全国三网','National matrix') }}</option><option value="custom">{{ t('自定义','Custom') }}</option></select></label>
   <label>{{ t('地址族','Address family') }}<select v-model="family"><option>IPv4</option><option>IPv6</option></select></label>
   <label>{{ t('测量协议','Protocol') }}<select v-model="protocol"><option value="tcp">{{ t('TCP 建连','TCP connect') }}</option><option value="icmp">ICMP</option></select></label>
@@ -169,40 +189,43 @@ onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
  <p v-if="catalog?.Remote && !catalog?.Ready">{{t('此 Agent 尚未启用体检。既有监控不受影响。','This agent has not enabled health checks. Monitoring is unchanged.')}}</p>
  <div v-if="running" role="status"><p>{{ t('关掉页面后继续。','This keeps running after the page closes.') }} {{running.Stats?.Done ?? running.Results.filter(x=>x.Attempts.length===5).length}} / {{running.Stats?.Configured ?? running.Configured}}</p><button :disabled="waiting" @click="submit('cancel')">{{t('停止并保留','Stop and keep results')}}</button></div>
  <div v-if="report" class="health-report">
-  <div class="row"><label>{{t('历史报告','History')}} <select v-model="selected"><option value="">{{t('最新','Latest')}}</option><option v-for="r in runs" :key="r.ID" :value="r.ID">{{stamp(r.Started)}} · {{name(r.State)}}</option></select></label><button @click="exportReport">{{t('导出脱敏 JSON','Export redacted JSON')}}</button></div>
+<nav class="quality-nav"><button v-for="(text,i) in tabs" :key="i" :aria-pressed="tab===i" @click="tab=i">{{text}}</button></nav>
+<div class="quality-summary" v-if="tab===0"><b>{{node}} · {{stamp(report.Started)}}</b><div><span v-for="(n,i) in [report.Results.filter(eligible).length,report.Paths?.filter(x=>x.Status==='reached').length||0,report.Stats?.Unconfirmed||0]" :key="i">{{[t('延迟通过','Passed'),t('回程到达','Reached'),t('待确认','Unconfirmed')][i]}}<strong>{{n}}</strong></span></div></div>  <div class="row"><label>{{t('历史报告','History')}} <select v-model="selected"><option value="">{{t('最新','Latest')}}</option><option v-for="r in runs" :key="r.ID" :value="r.ID">{{stamp(r.Started)}} · {{name(r.State)}}</option></select></label><button @click="exportReport">{{t('导出脱敏 JSON','Export redacted JSON')}}</button></div>
   <div v-if="preview"><textarea readonly :value="preview" :aria-label="t('脱敏预览','Redacted preview')"></textarea><button @click="downloadReport">{{t('下载预览内容','Download preview')}}</button><button @click="preview=''">{{t('关闭预览','Close preview')}}</button></div>
   <label v-if="!demo && nodes.some(x=>x!==node)">{{t('对比节点','Compare node')}} <select v-model="peer"><option value="">{{t('本机历史','This node history')}}</option><option v-for="x in nodes.filter(x=>x!==node)" :key="x">{{x}}</option></select></label>
   <label v-if="(peer?peerRuns:runs).some(x=>x.ID!==report?.ID)">{{ t('对比报告','Compare report') }} <select v-model="previous"><option value="">{{t('不对比','None')}}</option><option v-for="r in (peer?peerRuns:runs).filter(x=>x.ID!==report?.ID)" :key="r.ID" :value="r.ID">{{stamp(r.Started)}}</option></select></label>
   <p v-if="comparing && !comparable">{{t('目标、协议、地址族或发起时间不一致；仅显示并列结果，不排名。','Targets, protocol, family, or start time do not match. Shown side by side without ranking.')}}</p>
   <ul v-if="comparing"><li v-for="x in comparing.Results" :key="x.ID">{{x.ID}} · {{resultText(x)}}</li></ul>
   <p>{{ name(report.State) }} · {{stamp(report.Started)}} · {{ report.Family }} · {{ report.Protocol==='tcp'?t('TCP 建连','TCP connect'):'ICMP' }}</p>
-  <p>{{t('本次总项目','Total checks')}} {{report.Stats?.Configured ?? report.Configured}} · {{t('成功','Passed')}} {{report.Stats ? report.Stats.Done-report.Stats.Failed : report.Results.filter(x=>x.Status==='success' && x.Attempts.length===5).length}} · {{t('未成功','Not passed')}} {{report.Stats?.Failed ?? report.Results.filter(x=>x.Status!=='success'&&x.Attempts.length===5).length}}<span v-if="report.Stats?.Unexecuted"> · {{t('未执行完','Not finished')}} {{report.Stats.Unexecuted}}</span><span v-if="report.Stats?.Budget"> · {{t('预算不足','Budget blocked')}} {{report.Stats.Budget}}</span><span v-if="report.Stats?.Unconfirmed"> · {{t('终点未确认','Endpoint unconfirmed')}} {{report.Stats.Unconfirmed}}</span></p>
+  <p>{{t('本次总项目','Total checks')}} {{report.Stats?.Configured ?? report.Configured}} · {{t('成功','Passed')}} {{report.Stats ? report.Stats.Done-report.Stats.Failed-(report.Stats.Unconfirmed||0) : report.Results.filter(x=>x.Status==='success' && x.Attempts.length===5).length}} · {{t('未成功','Not passed')}} {{report.Stats?.Failed ?? report.Results.filter(x=>x.Status!=='success'&&x.Attempts.length===5).length}}<span v-if="report.Stats?.Unexecuted"> · {{t('未执行完','Not finished')}} {{report.Stats.Unexecuted}}</span><span v-if="report.Stats?.Budget"> · {{t('预算不足','Budget blocked')}} {{report.Stats.Budget}}</span><span v-if="report.Stats?.Unconfirmed"> · {{t('终点未确认','Endpoint unconfirmed')}} {{report.Stats.Unconfirmed}}</span></p>
   <p v-if="report.Mode==='national'">{{t('矩阵已配置','Configured matrix cells')}} {{report.Coverage?.length ?? report.Configured}}<span> · {{t('未配','Unconfigured')}} {{93-(report.Coverage?.length ?? report.Configured)}}</span></p>
   <div class="health-grid">
-  <div v-if="report.Mode==='national'"><div class="health-regions"><button v-for="g in groups" :key="g[0]" :aria-expanded="expanded.includes(g[0])" @click="toggleGroup(g[0])">{{t(g[0],g[1])}} {{expanded.includes(g[0])?'−':'+'}}</button></div><table>
+<template v-if="tab===0||tab===1">  <div v-if="report.Mode==='national'"><div v-if="tab===1"><select v-model="order" :aria-label="t('筛选','Filter')"><option value="all">{{t('全部地区','All regions')}}</option><option value="issues">{{t('高延迟或缺测','Slow or missing')}}</option><option value="slow">{{t('延迟降序','Slowest first')}}</option></select></div><div v-else class="health-regions"><button v-for="g in groups" :key="g[0]" :aria-expanded="expanded.includes(g[0])" @click="toggleGroup(g[0])">{{t(g[0],g[1])}} {{expanded.includes(g[0])?'−':'+'}}</button></div><table>
    <thead><tr><th>{{t('地区','Region')}}</th><th>{{t('电信','Telecom')}}</th><th>{{t('联通','Unicom')}}</th><th>{{t('移动','Mobile')}}</th></tr></thead>
-   <tbody><tr v-for="region in regionList" v-show="visibleRegions.has(region)" :key="region"><th scope="row">{{regionName(region)}}</th><td v-for="carrier in carriers" :key="carrier" :class="heat(lookup.get(region+'/'+carrier))">
+   <tbody><tr v-for="region in ordered" v-show="tab===1||visibleRegions.has(region)" :key="region"><th scope="row">{{regionName(region)}}</th><td v-for="carrier in carriers" :key="carrier" :class="heat(lookup.get(region+'/'+carrier))">
     <button v-if="lookup.get(region+'/'+carrier)" class="link" @click="detailID=lookup.get(region+'/'+carrier)!.ID">{{resultText(lookup.get(region+'/'+carrier)!)}} <small v-if="lookup.get(region+'/'+carrier) && delta(lookup.get(region+'/'+carrier)!)">{{delta(lookup.get(region+'/'+carrier)!)}}</small></button>
     <span v-else>{{report.Coverage?.some(x=>x.Province===region&&x.Carrier===carrier)?t('已配置／本次无结果','Configured / no result in this run'):t('未配／无结果','Not configured / no result')}}</span>
    </td></tr></tbody>
   </table></div>
-  <ul v-else><li v-for="r in report.Results" :key="r.ID"><button class="link" @click="detailID=r.ID">{{r.ID}} · {{resultText(r)}} <small v-if="delta(r)">{{delta(r)}}</small></button></li></ul>
+  <ul v-else><li v-for="r in report.Results" :key="r.ID"><button class="link" @click="detailID=r.ID">{{r.ID}} · {{resultText(r)}} <small v-if="delta(r)">{{delta(r)}}</small></button></li></ul></template>
   <aside>
-   <section v-if="details" aria-live="polite"><h3>{{details.ID}} · {{name(details.Status)}}</h3><p>{{details.Attempts.length}}/5 · {{t('有效样本','Valid samples')}} {{details.ValidSamples ?? details.Attempts.filter(a=>a.MS!=null).length}}<span v-if="details.Median!=null"> · {{t('中位数','Median')}} {{details.Median.toFixed(1)}} ms</span></p><ol><li v-for="(a,i) in details.Attempts" :key="i">{{a.MS==null?name(a.Failure):a.MS.toFixed(1)+' ms'}}</li></ol><button @click="detailID=''">{{t('关闭详情','Close details')}}</button></section>
-   <h3 v-if="report.Paths?.length">{{t('回程线路','Return routes')}}</h3>
-   <details v-for="x in report.Paths" :key="x.ID"><summary>{{x.ID}} · {{name(x.Status)}} <span v-if="x.Source==='history'">{{t('引用历史','Reused history')}}<template v-if="x.Trace?.At"> · {{stamp(x.Trace.At)}}</template></span> <span v-if="x.Tier">{{x.Tier.endsWith('gia')?t('疑似 CN2 GIA','Suspected CN2 GIA'):t('疑似 CN2 GT','Suspected CN2 GT')}}</span></summary>
-    <p>{{t('国际段','International')}} {{x.Trace?.Details?.International||t('未知','Unknown')}} · {{t('入口','Entrance')}} {{x.Trace?.Details?.Entrance||t('未知','Unknown')}} · {{t('接入网','Access')}} {{x.Trace?.Details?.Access||t('未知','Unknown')}}</p>
+   <section v-if="details && tab<2" aria-live="polite"><h3>{{details.ID}} · {{name(details.Status)}}</h3><p>{{details.Attempts.length}}/5 · {{t('有效样本','Valid samples')}} {{details.ValidSamples ?? details.Attempts.filter(a=>a.MS!=null).length}}<span v-if="details.Median!=null"> · {{t('中位数','Median')}} {{details.Median.toFixed(1)}} ms</span></p><p>{{sampleStats(details)}}</p><ol><li v-for="(a,i) in details.Attempts" :key="i">{{a.MS==null?name(a.Failure):a.MS.toFixed(1)+' ms'}}</li></ol><button @click="detailID=''">{{t('关闭详情','Close details')}}</button></section>
+<p v-if="tab===2&&!report.Paths?.length">{{t('本次未测回程','No routes measured')}}</p><template v-if="tab===0||tab===2">   <h3 v-if="report.Paths?.length">{{t('回程线路','Return routes')}}</h3>
+   <details v-for="x in report.Paths" :key="x.ID"><summary>{{x.ID}} <b v-if="x.Trace?.Quality">{{x.Trace.Quality.Transit}} → {{x.Trace.Quality.Line}}</b> · {{name(x.Status)}} <span v-if="x.Source==='history'">{{t('引用历史','Reused history')}}<template v-if="x.Trace?.At"> · {{stamp(x.Trace.At)}}</template></span> <span v-if="x.Tier && !x.Trace?.Quality">{{x.Tier.endsWith('gia')?t('疑似 CN2 GIA','Suspected CN2 GIA'):t('疑似 CN2 GT','Suspected CN2 GT')}}</span></summary>
+<p v-if="x.CacheError">{{t('写入日常记录失败','Could not cache trace')}}</p>
+<p v-if="x.Trace?.Quality">{{t('算法推断 · 原始判定','Inferred · Original')}} {{x.Trace.Quality.Raw}} <span v-if="x.Trace.Quality.Line!==x.Trace.Quality.Raw">{{t('同批修正','Batch adjustment')}}</span> · <a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a></p>
+<p v-if="x.Trace?.Hops?.length" v-for="h in x.Trace?.Hops">{{h.TTL}} · {{h.Address||'＊'}} {{h.AS?'AS'+h.AS:''}} {{h.MS!=null?h.MS.toFixed(1)+' ms':''}}</p>    <p v-if="x.Trace">{{t('国际段','International')}} {{x.Trace?.Details?.International||t('未知','Unknown')}} · {{t('入口','Entrance')}} {{x.Trace?.Details?.Entrance||t('未知','Unknown')}} · {{t('接入网','Access')}} {{x.Trace?.Details?.Access||t('未知','Unknown')}}</p>
     <p v-if="x.Trace?.LegacyEvidence">{{t('旧记录来源（入口精度未核实）','Legacy source (handoff precision not verified)')}} · {{x.Trace.LegacyEvidence.Source}} {{x.Trace.LegacyEvidence.Revision}}</p>
     <p v-if="x.Trace?.Reinterpretation">{{t('按当前目录重算，不是原观测','Reinterpreted with the current catalog, not the original observation')}} · {{stamp(x.Trace.Reinterpretation.InterpretedAt)}} · {{x.Trace.Reinterpretation.Details.Entrance||t('未知','Unknown')}} · {{x.Trace.Reinterpretation.Details.Source}} {{x.Trace.Reinterpretation.Details.Revision}} <span v-if="x.Trace.Reinterpretation.Details.Conflict">{{t('证据冲突','Conflicting evidence')}}</span></p>
     <p v-if="x.Trace?.Details?.LastVisible">{{t('末段可见','Last visible')}} · {{x.Trace.Details.LastVisible}}</p>
     <p v-for="(v,i) in x.Observations" :key="i">{{v?.At ? stamp(v.At) : ''}} · {{v?.Details?.International || t('未知','Unknown')}} · {{v?.Details?.Source}} {{v?.Details?.Revision}} · {{v?.Visible}} {{t('可见跳','visible hops')}} · {{v?.Attempts?.map(a=>a.Method+' '+name(a.Status)).join(' / ')}}</p>
     <p v-for="a in x.Trace?.Attempts" :key="a.Method">{{a.Method}} · {{name(a.Status)}} · {{a.Visible}} {{t('可见跳','visible hops')}}</p>
-   </details>
-   <h3>{{t('外部服务','External services')}}</h3>
-   <p v-if="!report.External?.length">{{t('未启用','Not used')}}</p>
-   <p v-for="(x,i) in report.External" :key="i">{{x.Kind}} · {{x.ID}} · {{x.Region}} · {{x.Protocol}} · {{x.MeasuredAt?stamp(x.MeasuredAt):""}} · {{name(x.Status)}} <span v-if="x.Mapping">{{x.Mapping}}</span> <span v-if="x.BGP">AS{{x.BGP.Origin}} · {{x.BGP.Prefix}}</span><span v-if="x.Speed">↓ {{x.Speed.DownloadBytes}} B / {{x.Speed.DownloadMS.toFixed(0)}} ms · ↑ {{x.Speed.UploadBytes}} B / {{x.Speed.UploadMS.toFixed(0)}} ms</span></p>
-   <h3>{{t('本机网络配置','Local network settings')}}</h3>
-   <dl><dt>{{t('拥塞算法','Congestion control')}}</dt><dd>{{report.Network.Congestion||t('未知','Unknown')}}</dd><dt>{{t('默认队列（非网卡实测）','Default queue (not measured NIC queue)')}}</dt><dd>{{report.Network.DefaultQueue||t('未知','Unknown')}}</dd><dt>{{t('TCP 收 / 发缓冲区','TCP receive / send buffers')}}</dt><dd>{{report.Network.TCPReceive||'—'}} / {{report.Network.TCPSend||'—'}}</dd></dl>
+   </details></template>
+<template v-if="tab===3||tab===4">   <h3>{{tab===3?t('国内测速与国际互联','Domestic and global transfers'):t('出口与网络信息','Network metadata')}}</h3>
+   <p v-if="!externalRows.length">{{t('本次无结果，请检查项目选择及节点配置','No results. Check selection and endpoint configuration.')}}</p>
+   <p v-for="(x,i) in externalRows" :key="i">{{x.Kind}} · {{x.ID}} · {{x.Region}} · {{x.Protocol}} · {{x.MeasuredAt?stamp(x.MeasuredAt):""}} · {{name(x.Status)}} <span v-if="x.Mapping">{{x.Mapping}}</span> <span v-if="x.BGP">AS{{x.BGP.Origin}} · {{x.BGP.Prefix}}</span><span v-if="x.Speed">↓ {{rate(x.Speed.DownloadBytes,x.Speed.DownloadMS)}} Mbps · ↑ {{rate(x.Speed.UploadBytes,x.Speed.UploadMS)}} Mbps · ↓ {{x.Speed.DownloadBytes}} B / {{x.Speed.DownloadMS.toFixed(0)}} ms · ↑ {{x.Speed.UploadBytes}} B / {{x.Speed.UploadMS.toFixed(0)}} ms</span></p></template>
+<template v-if="tab===4">   <h3>{{t('本机网络配置','Local network settings')}}</h3>
+   <dl><dt>{{t('拥塞算法','Congestion control')}}</dt><dd>{{report.Network.Congestion||t('未知','Unknown')}}</dd><dt>{{t('默认队列（非网卡实测）','Default queue (not measured NIC queue)')}}</dt><dd>{{report.Network.DefaultQueue||t('未知','Unknown')}}</dd><dt>{{t('TCP 收 / 发缓冲区','TCP receive / send buffers')}}</dt><dd>{{report.Network.TCPReceive||'—'}} / {{report.Network.TCPSend||'—'}}</dd></dl></template>
   </aside>
   </div>
   <p v-if="!demo && report.State!=='running'"><button v-if="!catalog?.Remote && (report.Results.some(x=>!eligible(x)) || !!report.SelectedIDs?.some(id=>!report.Results.some(x=>x.ID===id)))" :disabled="waiting || !!running" @click="submit('retry')">{{t('只重测失败项','Retry failed items')}}</button><button v-if="!matches(deleteKey)" @click="deleteKey={node,id:report.ID}">{{t('删除报告','Delete report')}}</button><button v-else :disabled="waiting" @click="submit('delete')">{{t('确认删除','Confirm deletion')}}</button></p>
@@ -213,4 +236,13 @@ onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
 <style scoped>
 .health h2{font-size:1.2rem}.health-controls,.health-report{display:grid;gap:.75rem}.health-controls label{display:inline-flex;flex-wrap:wrap;gap:.35rem;align-items:center}.health button,.health select{min-height:44px}.health table{width:100%;text-align:center;table-layout:fixed;font-size:.85rem}.health th,.health td{padding:.25rem;overflow-wrap:anywhere}.health table .link{overflow-wrap:anywhere;display:block;width:100%}.health small{display:block}.health-regions{display:flex;flex-wrap:wrap;gap:.25rem;margin:.3rem 0}.health td{border-radius:.4rem}.health .good{background:#20875c22}.health .warm{background:#ba750226}.health .bad{background:#bf4d3426}.health .empty{opacity:.72}
 @media(min-width:840px){.health-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1rem}.health-controls{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+.quality-nav{position:sticky;top:0;display:flex;background:Canvas;color:CanvasText;z-index:2;border-radius:12px;overflow:hidden}
+.quality-nav button{flex:1;min-width:0;font-size:.83rem;padding:2px;background:transparent;color:inherit;border:0}
+.quality-nav [aria-pressed=true]{color:white;background:#185ac6}
+.quality-summary{background:linear-gradient(125deg,#132e56,#1352a1);color:white;padding:15px;border-radius:16px}
+.quality-summary div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:12px;font-size:.82rem}
+.quality-summary strong{display:block;font-size:1.35rem}
+.health td.mid{background:#e4eeff;color:#154a9b}.health td.mid button{color:inherit}
+.health-report,.health-grid,.health-grid>*{min-width:0;overflow-wrap:anywhere}
 </style>

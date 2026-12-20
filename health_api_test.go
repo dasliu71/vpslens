@@ -40,6 +40,11 @@ func TestHealthAuthAndIdempotence(t *testing.T) {
 	if w := req("POST", "/api/health?node=other", start, cookie); w.Code != 404 {
 		t.Fatal(w.Code)
 	}
+	if w := req("POST", path, start, cookie); w.Code != 422 {
+		t.Fatal(w.Code)
+	}
+	s.cfg.Returns = map[string]string{"test": "192.0.2.1"}
+	start = strings.Replace(start, "national", "common", 1)
 	var original string
 	for i := 0; i < 2; i++ {
 		w := req("POST", path, start, cookie)

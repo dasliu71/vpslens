@@ -1,0 +1,63 @@
+package main
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestGeoAndBatch(t *testing.T) {
+	if !inMainland(netip.MustParseAddr("114.114.114.114")) || inMainland(netip.MustParseAddr("8.8.8.8")) {
+		t.Fatal("country ranges")
+	}
+	var prev []byte
+	for i := 0; i < len(cnRanges); i += 32 {
+		if string(prev) >= string(cnRanges[i:i+16]) {
+			t.Fatal("unordered", i)
+		}
+		prev = cnRanges[i+16 : i+32]
+	}
+	q := qualityLabel([]Hop{{TTL: 1, Address: "8.8.8.8", AS: 54600}, {TTL: 2, Address: "114.114.114.114", AS: 4809}})
+	if q.Transit != "AS54600" || q.Raw != "CN2GIA" {
+		t.Fatal(q)
+	}
+	gt := qualityLabel([]Hop{{TTL: 1, Address: "114.114.114.114", AS: 4809}, {TTL: 2, Address: "202.97.0.1", AS: 4134}})
+	if gt.Raw != "CN2GT" {
+		t.Fatal(gt)
+	}
+	paths := []HealthPath{{Source: "live", Trace: &Trace{Quality: gt}}, {Source: "history", Trace: &Trace{Quality: q}}}
+	applyQualityBatch(paths)
+	if gt.Line != gt.Raw {
+		t.Fatal("history influenced live")
+	}
+	paths[1].Source = "live"
+	applyQualityBatch(paths)
+	if gt.Line != "CN2GIA" || gt.Raw != "CN2GT" {
+		t.Fatal(gt)
+	}
+	if qualityLabel([]Hop{{TTL: 2, Address: "59.43.1.0/24"}}).Raw == "NoData" {
+		t.Fatal("missing prefix")
+	}
+}
+func TestReuseFromManualRun(t *testing.T) {
+	s := newServer(testDB(t), Config{Name: "fixture"})
+	s.cfg.Returns = map[string]string{"test": "114.114.114.114"}
+	s.admin = strings.Repeat("a", 40)
+	at := time.Now().Unix() - 660
+	tr := Trace{Label: "test", Family: "IPv4", At: at, Reached: true, Hops: []Hop{{TTL: 1, Address: "114.114.114.114"}}}
+	if err := s.saveTrace("fixture", tr); err != nil {
+		t.Fatal(err)
+	}
+	p := s.healthPaths(context.Background(), "reference", "IPv4", nil)
+	if len(p) != 1 || p[0].Source != "history" || p[0].Trace.At != at || p[0].Trace.RouteKey != "" {
+		t.Fatal(p)
+	}
+	s.cfg.Returns["test"] = "8.8.8.8"
+	r := HealthRun{State: "running", Paths: s.healthPaths(context.Background(), "reference", "IPv4", nil)}
+	settleHealthRun(&r)
+	if r.State != "not-run" || r.Stats.Failed != 0 || r.Stats.Unexecuted != 1 {
+		t.Fatal(r)
+	}
+}

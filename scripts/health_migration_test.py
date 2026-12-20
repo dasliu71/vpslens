@@ -64,6 +64,7 @@ with tempfile.TemporaryDirectory() as root:
     old_config = config.read_bytes()
     sample_stamp = int(time.time())//60*60 - 3600
     with sqlite3.connect(dbpath) as db:
+        previous_schema = bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='health_runs'").fetchone())
         db.execute("INSERT OR IGNORE INTO samples VALUES('Local','cpu',60,?,35,1,1)",(sample_stamp,))
     backup=Path(root)/"backup"
     shutil.copytree(work,backup,copy_function=shutil.copy2)
@@ -82,7 +83,7 @@ with tempfile.TemporaryDirectory() as root:
     shutil.rmtree(work)
     shutil.copytree(backup,work,copy_function=shutil.copy2)
     stop(start(old))
-    verify(False)
+    verify(previous_schema)
     v0=subprocess.check_output([old,"version"],text=True).strip()
     v1=subprocess.check_output([candidate,"version"],text=True).strip()
     print(f"{v0} -> {v1} -> {v0}: credentials and configuration unchanged; sample and integrity verified; stopped backup restored.")

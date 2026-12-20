@@ -42,14 +42,6 @@ const cards = [
     'Try three usage levels',
     'M4 18a10 10 0 1 1 16 0M12 14l5-6',
   ],
-  [
-    'speed',
-    '本地测速',
-    'Browser speed',
-    '同一批次的三台测速记录',
-    'Three hosts in one batch',
-    'M7 3v17m-4-4 4 4 4-4M17 21V4m-4 4 4-4 4 4',
-  ],
 ]
 </script>
 <template>

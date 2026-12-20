@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -36,7 +35,7 @@ func TestAccessLifecycle(t *testing.T) {
 		}
 		return w
 	}
-	for _, p := range []string{"live", "overview", "routes", "speeds", "events", "compare", "history"} {
+	for _, p := range []string{"live", "overview", "routes", "events", "compare", "history"} {
 		run(httptest.NewRequest("GET", "http://localhost/api/"+p, nil), 401)
 	}
 	run(httptest.NewRequest("POST", "http://localhost/api/login", nil), 403)
@@ -64,34 +63,6 @@ func TestAccessLifecycle(t *testing.T) {
 			run(req, 429)
 		}
 	}
-}
-func TestTicketGuard(t *testing.T) {
-	key := randomID()
-	ts := time.Now().Unix()
-	c := Config{Name: "A", Options: Options{HourlyMiB: 1, PanelOrigin: "https://example.invalid"}}
-	m := meter{}
-	send := func(raw string, n string, body int, code int) int {
-		t.Helper()
-		r := httptest.NewRequest("POST", "http://localhost/measure?bytes="+n, bytes.NewReader(make([]byte, body)))
-		w := httptest.NewRecorder()
-		r.Header.Set("Origin", c.PanelOrigin)
-		r.Header.Set("X-Measure", raw)
-		m.serve(w, r, key, c)
-		if w.Code != code || w.Header().Get("Access-Control-Allow-Origin") != c.PanelOrigin {
-			t.Fatal(code, w.Code)
-		}
-		return w.Body.Len()
-	}
-	send(ticket(key, "B", ts+100), "0", 0, 401)
-	send(ticket(key, "A", ts-1), "0", 0, 401)
-	tok := ticket(key, "A", ts+100)
-	send(tok, "-1", 0, 400)
-	send(tok, "100000000", 0, 400)
-	send(tok, "0", 1024, 204)
-	if send(tok, "65536", 0, 200) != 65536 {
-		t.Fatal("size")
-	}
-	send(tok, "1048576", 0, 429)
 }
 func TestReturnRules(t *testing.T) {
 	for addr, as := range map[string]uint32{"1.71.103.12": 4809, "1.28.41.11": 9929, "223.118.32.10": 58807, "1.48.0.1": 4134, "127.0.0.1": 0} {

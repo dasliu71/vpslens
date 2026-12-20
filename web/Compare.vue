@@ -11,9 +11,9 @@ import {
   modeNames,
   type Device,
   type Route,
-  type Speed,
+
 } from './client'
-const p = defineProps<{ nodes: Device[]; speeds: Speed[] }>()
+const p = defineProps<{ nodes: Device[] }>()
 type Row = {
   Node: string
   N: number
@@ -109,42 +109,6 @@ function line(r: Row) {
   })
   return d
 }
-const available = computed(() =>
-  p.speeds.filter(
-    (s) =>
-      s.At > Date.now() / 1000 - days.value * 86400 &&
-      (!peak.value || ((s.At / 3600 + 8) % 24 >= 20 && (s.At / 3600 + 8) % 24 < 23)),
-  ),
-)
-const groups = computed(() => Array.from(new Set(available.value.map((s) => s.Batch))))
-const batch = ref('')
-watch(
-  groups,
-  (gs) => {
-    if (!gs.includes(batch.value)) batch.value = gs[0] ?? ''
-  },
-  { immediate: true },
-)
-const pair = computed(() => available.value.filter((s) => s.Batch === batch.value))
-const sampled = computed(() => {
-  const first = pair.value[0]
-  if (!first) return []
-  return p.nodes.map((n) => {
-    const matches = available.value.filter(
-      (s) =>
-        s.Node === n.Name &&
-        s.Network === first.Network &&
-        s.Mode === first.Mode &&
-        s.Path === first.Path,
-    )
-    const rates = matches.flatMap((v) => (v.Down == null ? [] : [v.Down]))
-    return { id: n.Name, n: rates.length, rate: median(rates) }
-  })
-})
-function describe(id: string) {
-  const s = available.value.find((s) => s.Batch === id)
-  return s ? stamp(s.At) + ' · ' + s.Network + ' · ' + modeNames[s.Mode] + ' · ' + pathNames[s.Path] : ''
-}
 </script>
 <template>
   <section class="compare">
@@ -223,33 +187,6 @@ function describe(id: string) {
         )
       }}
     </p>
-  </section>
-  <section>
-    <h2>{{ tr('本地测速对比') }}</h2>
-    <p v-if="!groups.length">{{ tr('当前时段暂无记录。可在测速页选择全部可测节点。') }}</p>
-    <template v-else>
-      <select :aria-label="tr('测速批次')" v-model="batch" class="wide">
-        <option v-for="g in groups" :value="g" :key="g">{{ describe(g) }}</option>
-      </select>
-      <div class="comprow subhead">
-        <span>{{ tr('本轮节点') }}</span><span>{{ tr('响应 ms') }}</span
-        ><span>{{ tr('下载') }}</span
-        ><span>{{ tr('上传') }}</span>
-      </div>
-      <div class="comprow" v-for="s in pair" :key="s.Node">
-        <b>{{ s.Node }}</b><span>{{ val(s.Latency) }}</span
-        ><span>{{ val(s.Down) }}</span
-        ><span>{{ val(s.Up) }}</span>
-      </div>
-      <p>
-        {{ tr('速度单位 Mbps。同一轮从同一浏览器依次发起，网络与路径由使用者标注。')
-        }}{{ pair.length < 2 ? tr('本轮仅一台，无法横向比较。') : '' }}
-      </p>
-      <h3>{{ tr('同网络标签、模式与路径的下载中位数') }}</h3>
-      <div v-for="s in sampled" :key="s.id" class="row smallrow">
-        {{ s.id }}<small>{{ s.n }}{{ tr(' 次 · ') }}{{ val(s.rate) }} Mbps</small>
-      </div>
-    </template>
   </section>
   <section>
     <h2>{{ tr('回程与费用') }}</h2>

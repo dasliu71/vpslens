@@ -14,6 +14,7 @@ import (
 const traceRevision = "route-evidence-1"
 
 type HealthPath struct {
+	CacheError                     bool `json:",omitempty"`
 	ID, Mode, Source, Status, Tier string
 	Trace                          *Trace
 	Observations                   []Trace `json:",omitempty"`
@@ -76,6 +77,9 @@ func (s *server) healthPaths(ctx context.Context, mode, family string, selected 
 			var t Trace
 			if r.Scan(&b) == nil && json.Unmarshal(b, &t) == nil && t.Family == family && t.method() == "UDP" &&
 				t.RouteKey != "" && hmac.Equal([]byte(t.RouteKey), []byte(routeFingerprint(s.admin, address))) {
+				if t.Quality == nil {
+					t.Quality = qualityLabel(t.Hops)
+				}
 				row.Source = "history"
 				row.Status = healthPathVerdict(&t)
 				t.RouteKey = ""
@@ -93,6 +97,15 @@ func (s *server) healthPaths(ctx context.Context, mode, family string, selected 
 				remaining--
 				t := diagnose(ctx, id, netip.MustParseAddr(address))
 				t.identify()
+				if ctx.Err() == nil && t.Error == "" && t.Visible > 0 && s.db != nil {
+					s.mu.Lock()
+					err := s.saveTrace(s.cfg.Name, t)
+					s.mu.Unlock()
+					if err != nil {
+						row.CacheError = true
+					}
+				}
+				t.Quality = qualityLabel(t.Hops)
 				e := routeEvidence(t, s.cfg.EntranceRecords)
 				t.Details = &e
 				t.EvidenceSnapshot = routeEvidenceSnapshot
@@ -121,5 +134,6 @@ func (s *server) healthPaths(ctx context.Context, mode, family string, selected 
 		}
 		out = append(out, row)
 	}
+	applyQualityBatch(out)
 	return out
 }

@@ -348,6 +348,10 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 			report.PlannedExternal++
 		}
 	}
+	if len(targets) == 0 && (in.Mode == "national" || len(s.healthPathIDs(in.Routes, in.Family, in.RouteIDs)) == 0 && report.PlannedExternal == 0) {
+		http.Error(w, "no matching targets", 422)
+		return
+	}
 	report.Stats = summarizeHealthRun(report)
 	if retry != nil {
 		report.Parent = retry.ID

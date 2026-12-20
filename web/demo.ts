@@ -160,22 +160,6 @@ export function sample(path: string) {
           ],
         })),
       ).flat()
-    case '/api/speeds':
-      return names.map((Node, i) => ({
-        Node,
-        Network: 'Wi-Fi',
-        Mode: 'standard',
-        Path: 'unknown',
-        Batch: 'demo',
-        At: now - ((now + 8 * 3600 - 21 * 3600) % 86400) - i * 12,
-        Latency: [58.1, 50.7, 64.8][i],
-        Down: [180.5, 251.7, 136.2][i],
-        Up: [55.6, 76.2, 34.1][i],
-        Attempts: 5,
-        Errors: 0,
-        Jitter: 1.2,
-        Loaded: 58.2,
-      }))
     case '/api/events':
       return []
     case '/api/history': {

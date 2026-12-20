@@ -48,7 +48,9 @@ export type Speed = {
   Attempts: number
 }
 export type RouteEvidence = {Foreign:string;International:string;Entrance:string;Access:string;Source:string;Revision:string;MeasuredAt:number;Conflict:boolean}
+export type Quality = {Transit:string;Raw:string;Line:string;EntryTTL:number;EntryAS:number;Approximate:boolean}
 export type Route = {
+  Quality?: Quality
   Details?: RouteEvidence
   LegacyEvidence?: {Source:string; Revision:string}
   Reinterpretation?: {InterpretedAt:number; Details:RouteEvidence}
