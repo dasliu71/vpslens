@@ -1,12 +1,22 @@
 # <img src="web/public/icon.svg" width="36" alt=""> VPSLens
 
-**A mobile-first, self-hosted VPS dashboard for Linux.** Track server load, network quality and monthly traffic in one place. One executable on your first server. Optional agents for the next ones.
+**Which VPS would you renew? Compare several servers against the same destination at peak hours.**
 
-[简体中文](README.zh-CN.md) · [Install and configure](docs/guide.md) · [Privacy](docs/privacy.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+See median latency, P95 and failed checks side by side on your phone. Inspect routes, browser speed tests and monthly prices. Start with one Linux binary and a local SQLite database. Add agents when you have more servers.
 
-<img src="docs/en.png" alt="Demo server with 24-hour network charts and traffic allowance" width="31%"> <img src="docs/en-history.png" alt="Probe history and raw-sample percentiles" width="31%"> <img src="docs/en-dark.png" alt="Dark appearance on mobile" width="31%">
+[**Try the three-server demo**](https://dasliu71.github.io/vpslens/) · [Discussions](https://github.com/dasliu71/vpslens/discussions) · [简体中文](README.zh-CN.md) · [Install and configure](docs/guide.md) · [Privacy](docs/privacy.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-*VPSLens 6.1 · Simulated data. See the [change log](CHANGELOG.md) before upgrading.*
+<img src="docs/en-compare.png" alt="Seven days of peak-hour latency across three VPSs" width="32%"> <img src="docs/en-fleet.png" alt="Three demo servers" width="32%"> <img src="docs/en.png" alt="Host details and 24-hour network history" width="32%">
+
+**Try a renewal decision** · [Comparison](docs/en-compare.png) · [Linux downloads](https://github.com/dasliu71/vpslens/releases/latest) · [Pair two nodes](docs/compare.md)
+
+| Same target over 7 days | Aurora | Birch |
+| --- | ---: | ---: |
+| All-day P95 | **49.7 ms** | 62.2 ms |
+| Peak P95 | 115.2 ms | **57 ms** |
+| Failed peak checks | 2.22% | **0.16%** |
+
+For evening use, try Birch first. Switch to 30 days and Cedar stays visible but unranked with only 18 days of coverage. All values are simulated for the walkthrough. No provider is represented.
 
 ## What can I learn?
 
@@ -19,17 +29,25 @@ No account signup, analytics or remote shell. SQLite, web assets and ASN data ar
 
 ## Try it before installing
 
-Look for **VPSLens-demo.html** in [Releases](https://github.com/dasliu71/vpslens/releases). Open it locally to explore the dashboard without any server connection. To build the same demo from source, run `make ui demo` and open `out/VPSLens-demo.html`.
+[Open the live demo](https://dasliu71.github.io/vpslens/) without signing in. Toggle peak hours to see the ranking change, then select 30 days to see why one server is unranked. All demo data is simulated in your browser.
+
+To run the three-node demo offline, use `make ui demo` from this source tree and open `out/VPSLens-demo.html`. The v6.2.0 release includes the earlier single-node demo. Look for **VPSLens-demo.html** in [Releases](https://github.com/dasliu71/vpslens/releases). Open it locally to explore the dashboard without any server connection.
 
 ## Run on Linux
 
 Use a published archive for x86-64 (amd64) or AArch64 (arm64) and its SHA256SUMS. From an empty directory containing both files, verify the archive and try an unprivileged local run.
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS &&
-tar -xzf vpslens-*-linux-*.tar.gz &&
-./vpslens check &&
-./vpslens
+(
+  set -eu
+  set -- vpslens-*-linux-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v f="$1" '$2 == f {print; n++} END {if (n != 1) exit 1}' SHA256SUMS > .archive.sha256
+  sha256sum -c .archive.sha256
+  tar -xzf "$1"
+  ./vpslens check
+  ./vpslens
+)
 ```
 
 Open **http://127.0.0.1:18765** on that machine. Read the generated `vpslens.db.key` in a private terminal. For a remote VPS use the [SSH tunnel instructions](docs/guide.md#remote-access). Do not publish the key. Press Ctrl+C to stop.

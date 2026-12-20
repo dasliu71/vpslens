@@ -176,7 +176,7 @@ async function live() {
     disconnected.value = false
     if (!current.value) {
       name.value = nodes.value[0]?.Name ?? ''
-      page.value = nodes.value.length > 1 ? 'fleet' : 'single'
+      page.value = demo ? 'compare' : nodes.value.length > 1 ? 'fleet' : 'single'
       void refreshExtra()
     }
   } catch {
@@ -729,7 +729,16 @@ const detail = computed(() => hist.value?.Probe)
         {{ v }}
       </button>
     </div>
-    <footer>{{ tr('主机每 5 秒更新　·　已配置目标每分钟检测') }}</footer>
+    <footer v-if="demo" style="padding: 18px 0 90px">
+      <a
+        style="color: inherit"
+        href="https://github.com/dasliu71/vpslens"
+        target="_blank"
+        rel="noreferrer noopener"
+        >{{ language === 'zh' ? '查看 VPSLens 源码与安装说明' : 'VPSLens source and setup' }} ↗</a
+      >
+    </footer>
+    <footer v-else>{{ tr('主机每 5 秒更新　·　已配置目标每分钟检测') }}</footer>
     <dialog ref="dialog" @close="close" :aria-label="tr('详情')">
       <div class="row sheet-head">
         <h2>{{ decor[mode] || title + tr('趋势') }}</h2>

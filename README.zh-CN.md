@@ -1,12 +1,22 @@
 # <img src="web/public/icon.svg" width="36" alt=""> VPSLens
 
-**在手机上看清 VPS 的负载、网络质量和本月流量。** 一台 Linux 服务器只需运行一个程序。以后增加机器，再接入轻量 Agent。
+**哪台 VPS 值得续费？把几台机器放在同一个晚高峰里比较。**
 
-[English](README.md) · [安装与配置](docs/guide.zh-CN.md) · [数据与隐私](docs/privacy.md) · [参与开发](CONTRIBUTING.md) · [安全反馈](SECURITY.md)
+在手机上看同一目标的延迟、P95 和失败率，再核对回程、浏览器测速与月费。单机运行一个 Linux 程序就能监控，增加 VPS 时再接入 Agent。数据留在自己的 SQLite 里。
 
-<img src="docs/zh.png" alt="手机首页与 24 小时网络曲线" width="31%"> <img src="docs/zh-history.png" alt="原始分钟样本与百分位数" width="31%"> <img src="docs/zh-dark.png" alt="深色模式" width="31%">
+[**体验三机对比**](https://dasliu71.github.io/vpslens/) · [社区讨论](https://github.com/dasliu71/vpslens/discussions) · [English](README.md) · [安装与配置](docs/guide.zh-CN.md) · [数据与隐私](docs/privacy.md) · [参与开发](CONTRIBUTING.md) · [安全反馈](SECURITY.md)
 
-*VPSLens 6.1 · 截图使用模拟数据。升级请先查看[更新说明](CHANGELOG.md)。*
+<img src="docs/zh-compare.png" alt="三台 VPS 的 7 天晚高峰排名" width="32%"> <img src="docs/zh-fleet.png" alt="三机总览" width="32%"> <img src="docs/zh.png" alt="单机详情与 24 小时网络曲线" width="32%">
+
+**用模拟数据做一次续费选择**　[查看对比图](docs/zh-compare.png) · [安装包](https://github.com/dasliu71/vpslens/releases/latest) · [两台机器怎么比](docs/compare.md#zh)
+
+| 同一个探测目标，近 7 天 | Aurora | Birch |
+| --- | ---: | ---: |
+| 全天 P95 | **49.7 ms** | 62.2 ms |
+| 晚高峰 P95 | 115.2 ms | **57 ms** |
+| 晚高峰探测失败率 | 2.22% | **0.16%** |
+
+晚上使用为主的人更有理由试 Birch。把演示切到 30 天，第三台 Cedar 只有 18 天数据，仍能看数值，但不参与排名。以上均为教学数据，与任何服务商无关。
 
 ## 它能帮你判断什么？
 
@@ -19,17 +29,25 @@
 
 ## 先体验，再安装
 
-在 [Releases](https://github.com/dasliu71/vpslens/releases) 中选择 VPSLens-demo.html，保存后用浏览器打开。离线演示不连接服务器，也不会发起真实测速。也可以在源码目录执行 `make ui demo`，打开 `out/VPSLens-demo.html`。
+[在线演示](https://dasliu71.github.io/vpslens/)打开即用，数据由浏览器模拟。取消勾选「晚高峰」查看排名变化，再选 30 天查看样本不足的节点。
+
+从当前源码执行 `make ui demo` 生成三机演示，打开 `out/VPSLens-demo.html`。v6.2.0 的发布附件仅演示单机。在 [Releases](https://github.com/dasliu71/vpslens/releases) 中选择 VPSLens-demo.html，保存后用浏览器打开。离线演示不连接服务器，也不会发起真实测速。
 
 ## 在 Linux 上试用
 
 从同一个发布版本下载适合本机的安装压缩包和 SHA256SUMS。x86-64 选 amd64，AArch64 选 arm64。在仅包含这两个文件的空目录运行以下命令，核实安装包校验通过。
 
 ```sh
-sha256sum --check --ignore-missing SHA256SUMS &&
-tar -xzf vpslens-*-linux-*.tar.gz &&
-./vpslens check &&
-./vpslens
+(
+  set -eu
+  set -- vpslens-*-linux-*.tar.gz
+  test "$#" -eq 1 && test -f "$1" || exit 1
+  awk -v f="$1" '$2 == f {print; n++} END {if (n != 1) exit 1}' SHA256SUMS > .archive.sha256
+  sha256sum -c .archive.sha256
+  tar -xzf "$1"
+  ./vpslens check
+  ./vpslens
+)
 ```
 
 浏览器打开本机 **http://127.0.0.1:18765**。在私密终端读取当前目录的 `vpslens.db.key` 登录。远程服务器请看 [SSH 端口转发说明](docs/guide.zh-CN.md)。试用结束按 Ctrl+C。

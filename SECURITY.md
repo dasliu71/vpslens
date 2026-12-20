@@ -2,7 +2,7 @@
 
 Use GitHub's **Security → Report a vulnerability** if available. If the button is missing, open a blank issue asking the maintainer to enable private reporting. Do not include the vulnerability, logs, screenshots, IPs, cookies, tokens, configuration, or database files in a public issue. Wait for a private channel before supplying details.
 
-Include the release version, platform, impact, and the smallest safe reproduction using a throwaway local environment. This is a community-maintained release candidate. Security work targets the current main branch and latest candidate. No response-time guarantee is implied.
+Include the release version, platform, impact, and the smallest safe reproduction using a throwaway local environment. Security work targets the main branch and the latest stable release. No response-time guarantee is implied.
 
 ## Deployment boundaries
 

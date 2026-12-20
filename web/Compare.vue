@@ -2,6 +2,7 @@
 import { tr, language, changeLanguage, eventText } from './language'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import {
+  demo,
   api,
   stamp,
   val,
@@ -23,8 +24,8 @@ type Row = {
 }
 const keys = computed(() => Array.from(new Set(p.nodes.flatMap((n) => Object.keys(n.Probes ?? {})))))
 const metric = ref(keys.value.find((k) => !k.includes('本机')) ?? keys.value[0] ?? 'cpu'),
-  days = ref(1),
-  peak = ref(false),
+  days = ref(demo ? 7 : 1),
+  peak = ref(demo),
   rows = ref<Row[]>([]),
   err = ref('')
 const colors = ['#287aff', '#00a884', '#ef872e', '#a270f5', '#d75274', '#8998aa']
@@ -151,6 +152,13 @@ function describe(id: string) {
       <h2>{{ tr('多机对比') }}</h2>
       <label class="inline"><input type="checkbox" v-model="peak" />{{ tr('晚高峰') }}</label>
     </div>
+    <p v-if="demo" style="color: var(--fg); line-height: 1.55">
+      {{
+        language === 'zh'
+          ? '切换晚高峰看排名变化，选 30 天看谁样本不足。数据均为模拟。'
+          : 'Toggle peak hours to compare ranks. Try 30 days to spot missing data. Simulated results.'
+      }}
+    </p>
     <nav class="tabs three">
       <button v-for="d in [1, 7, 30]" :key="d" :class="{ chosen: days === d }" @click="days = d">
         {{ d === 1 ? tr('24 小时') : d + tr(' 天') }}
@@ -196,8 +204,7 @@ function describe(id: string) {
       </div>
     </div>
     <div class="comprow subhead">
-      <span>{{ tr('节点') }}</span
-      ><span>{{ tr('中位数') }}</span
+      <span>{{ tr('节点') }}</span><span>{{ tr('中位数') }}</span
       ><span>P95</span><span>{{ tr('失败率') }}</span>
     </div>
     <div class="comprow" v-for="r in sorted" :key="r.Node">
@@ -225,14 +232,12 @@ function describe(id: string) {
         <option v-for="g in groups" :value="g" :key="g">{{ describe(g) }}</option>
       </select>
       <div class="comprow subhead">
-        <span>{{ tr('本轮节点') }}</span
-        ><span>{{ tr('响应 ms') }}</span
+        <span>{{ tr('本轮节点') }}</span><span>{{ tr('响应 ms') }}</span
         ><span>{{ tr('下载') }}</span
         ><span>{{ tr('上传') }}</span>
       </div>
       <div class="comprow" v-for="s in pair" :key="s.Node">
-        <b>{{ s.Node }}</b
-        ><span>{{ val(s.Latency) }}</span
+        <b>{{ s.Node }}</b><span>{{ val(s.Latency) }}</span
         ><span>{{ val(s.Down) }}</span
         ><span>{{ val(s.Up) }}</span>
       </div>
@@ -250,8 +255,7 @@ function describe(id: string) {
     <h2>{{ tr('回程与费用') }}</h2>
     <div v-for="n in nodes" :key="n.Name" class="record">
       <div class="row">
-        <b>{{ n.Name }}</b
-        ><small>{{ n.Price || tr('费用未设置') }}</small>
+        <b>{{ n.Name }}</b><small>{{ n.Price || tr('费用未设置') }}</small>
       </div>
       <p>{{ paths[n.Name] || tr('暂无回程记录') }}</p>
     </div>

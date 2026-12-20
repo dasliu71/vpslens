@@ -1,0 +1,24 @@
+name: Comparison feedback / 多机对比反馈
+description: Report a confusing ranking with demo data / 用演示数据复现排名问题
+title: "[Compare] "
+body:
+  - type: markdown
+    attributes:
+      value: "Public issue. Use only simulated labels and numbers. Never include server addresses, provider invoices, logs, tokens, real screenshots or config. 公开反馈只用模拟数据。"
+  - type: dropdown
+    id: range
+    attributes:
+      label: Window / 时间范围
+      options: ["24h", "7d", "30d"]
+  - type: dropdown
+    id: period
+    attributes:
+      label: UTC+8 / 北京时间
+      options: ["All day / 全天", "20–23 / 晚高峰"]
+  - type: textarea
+    id: example
+    attributes:
+      label: Steps, expected result and observed result / 步骤、预期与实际结果
+      placeholder: "Demo, 30d, Cedar. I expected ... but saw ..."
+    validations:
+      required: true

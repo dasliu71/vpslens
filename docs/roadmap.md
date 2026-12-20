@@ -10,4 +10,4 @@
 | Better network decisions | Validate peak-hour comparisons across time zones, show paired sample counts, and make label changes obvious. Never infer service tier from a single ASN. |
 | Community growth | Invite anonymized issue reports and translations. Publish short release walkthroughs showing one real problem with simulated data. Track public downloads, reproducible installation reports, issue resolution and repeat contributors. No in-app tracking. |
 
-**6.1 后续验证**，优先验证真实安装、升级回退、长期占用、ARM64、IPv6 和手机 Safari。先让新人顺利看到第一张图，再扩展多机对比。欢迎提交可复现的脱敏案例、翻译和兼容性改进。项目通过公开发布下载量、社区自愿反馈和问题解决情况判断改进方向，不嵌入用户行为追踪。
+**6.2 后续验证**，优先验证真实安装、升级回退、长期占用、ARM64、IPv6 和手机 Safari。验证新人能否独立找到多机对比、切换晚高峰并解释不排名的原因。欢迎提交可复现的脱敏案例、翻译和兼容性改进。项目通过公开发布下载量、社区自愿反馈和问题解决情况判断改进方向，不嵌入用户行为追踪。

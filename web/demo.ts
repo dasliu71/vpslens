@@ -5,6 +5,7 @@ const labels = cn ? ['电信', '联通', '移动', '本地服务'] : ['East', 'N
 const probes = Object.fromEntries(
   labels.map((n, i) => [(i === 3 ? 'tcp/' : 'icmp/') + n, [42.8, 76.3, 54.1, 0.24][i]]),
 )
+const names = ['Aurora', 'Birch', 'Cedar']
 const metrics: Record<string, number> = {
   cpu: 18.4,
   mem: 42.5,
@@ -28,11 +29,13 @@ export function sample(path: string) {
   const url = new URL(path, 'https://example.invalid'),
     query = url.searchParams
   const now = Math.floor(Date.now() / 60000) * 60
+  const idx = Math.max(0, names.indexOf(query.get('node') || ''))
+  const scale = [1, 1.22, 1.43][idx]
   const series = Object.fromEntries(
     Object.keys(metrics).map((k, i) => [
       k,
       {
-        Values: Array.from({ length: 96 }, (_, j) => wave(metrics[k], j, i)),
+        Values: Array.from({ length: 96 }, (_, j) => wave(metrics[k] * scale, j, i)),
         Failures: [],
         Attempts: 1440,
         Failed: 0,
@@ -54,6 +57,7 @@ export function sample(path: string) {
     Bandwidth: '1 Gbps',
     Country: 'US',
     Info: {
+      Targets: Object.fromEntries(Object.keys(probes).map((k) => [k, 'demo-' + k])),
       Arch: 'amd64',
       Cores: 2,
       CPU: 'Virtual CPU',
@@ -67,7 +71,54 @@ export function sample(path: string) {
   }
   switch (url.pathname) {
     case '/api/live':
-      return [node]
+      return names.map((Name, i) => {
+        const scale = [1, 1.22, 1.43][i]
+        const scaled = (obj: Record<string, number>) =>
+          Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, v * scale]))
+        return {
+          ...node,
+          Name,
+          Live: scaled(metrics),
+          Probes: scaled(probes),
+          At: Math.floor(Date.now() / 1000),
+          Region: ['Lab A', 'Lab B', 'Lab C'][i],
+          Role: i ? '' : node.Role,
+          Country: '',
+          Price: ['$6/mo', '$8/mo', '$5/mo'][i],
+        }
+      })
+    case '/api/compare': {
+      const key = query.get('metric') || '',
+        peak = query.get('peak') === '1',
+        days = Number(query.get('days') || 1)
+      const service = key.includes('/'),
+        base = metrics[key] || 1
+      return names.map((Node, i) => {
+        const N = (days === 30 && i === 2 ? 18 : days) * (peak ? 180 : 1440)
+        const center = base * (service && peak ? [1.36, 1.21, 1.51] : [1, 1.22, 1.43])[i]
+        const P95 =
+          center *
+          (service && peak ? [1.96, 1.09, 1.37] : [1.15, 1.18, 1.14])[i] *
+          (1 + (days === 30 ? 0.025 : days === 7 ? 0.01 : 0))
+        const Failed = service
+          ? Math.floor(N * (peak ? [0.023, 0.002, 0.009] : [0.003, 0.001, 0.002])[i])
+          : 0
+        return {
+          Node,
+          N,
+          Failed,
+          Median: center,
+          P95,
+          Trend: Array.from({ length: 48 }, (_, k) => {
+            const x = k + days + i * 7
+            return (
+              center * (1 + 0.033 * Math.sin(1.45 * x) + 0.028 * Math.cos(0.56 * x)) +
+              (P95 - center) * Math.pow(Math.max(0, Math.sin(0.51 * x)), 6)
+            )
+          }),
+        }
+      })
+    }
     case '/api/overview':
       return {
         From: now - 86340,
@@ -80,53 +131,54 @@ export function sample(path: string) {
           ResetDay: 1,
           Offset: 0,
           Mode: 'both',
-          ExpiryDays: 14,
+          ExpiryDays: [14, 8, 21][idx],
           Limit: 1e12,
-          Used: 375e9,
-          Upload: 280e9,
-          Download: 95e9,
+          Used: 375e9 * scale,
+          Upload: 280e9 * scale,
+          Download: 95e9 * scale,
           Minutes: 23040,
           Expected: 23040,
-          Forecast: 703e9,
+          Forecast: 703e9 * scale,
         },
       }
     case '/api/routes':
-      return labels.slice(0, 3).map((Label, i) => ({
-        Label,
-        Family: 'IPv4',
-        At: now - 3600,
-        Reached: i !== 1,
-        Confidence: '有限',
-        Path: ['AS64496', 'AS64497', 'AS64498'][i],
-        Visible: 2,
-        Hops: [
-          { TTL: 1, AS: 64496 + i, Address: '192.0.2.0/24', MS: 2.3 },
-          { TTL: 2, Address: '198.51.100.0/24', MS: i ? 76 : 42, AS: 64496 + i },
-        ],
-      }))
+      return Array.from({ length: query.has('history') ? 30 : 1 }, (_, d) =>
+        labels.slice(0, 3).map((Label, i) => ({
+          Label,
+          Family: 'IPv4',
+          At: now - 3600 - d * 86400,
+          Reached: true,
+          Alternate: i === 1 ? 'icmp-reached' : '',
+          Confidence: '有限',
+          Path: ['AS64496', 'AS64497', 'AS64498'][(i + idx) % 3],
+          Visible: 2,
+          Hops: [
+            { TTL: 1, AS: 64496 + ((i + idx) % 3), Address: '192.0.2.0/24', MS: 2.3 },
+            { TTL: 2, Address: '198.51.100.0/24', MS: i ? 76 : 42, AS: 64496 + i },
+          ],
+        })),
+      ).flat()
     case '/api/speeds':
-      return [
-        {
-          Node: 'Aurora',
-          Network: 'Wi-Fi',
-          Mode: 'standard',
-          Path: 'unknown',
-          Batch: 'demo',
-          At: now - 3600,
-          Latency: 42.1,
-          Down: 180.5,
-          Up: 55.6,
-          Attempts: 5,
-          Errors: 0,
-          Jitter: 1.2,
-          Loaded: 58.2,
-        },
-      ]
+      return names.map((Node, i) => ({
+        Node,
+        Network: 'Wi-Fi',
+        Mode: 'standard',
+        Path: 'unknown',
+        Batch: 'demo',
+        At: now - ((now + 8 * 3600 - 21 * 3600) % 86400) - i * 12,
+        Latency: [58.1, 50.7, 64.8][i],
+        Down: [180.5, 251.7, 136.2][i],
+        Up: [55.6, 76.2, 34.1][i],
+        Attempts: 5,
+        Errors: 0,
+        Jitter: 1.2,
+        Loaded: 58.2,
+      }))
     case '/api/events':
       return []
     case '/api/history': {
       const metric = query.get('metric') || 'cpu',
-        base = metrics[metric] || 1
+        base = (metrics[metric] || 1) * scale
       const days: Record<string, number> = { '1h': 1 / 24, '24h': 1, '7d': 7, '30d': 30, '1y': 365 }
       const span = (days[query.get('range') || '24h'] ?? 1) * 86400,
         Step = span === 3600 ? 60 : span === 86400 ? 300 : span <= 30 * 86400 ? 3600 : 86400
