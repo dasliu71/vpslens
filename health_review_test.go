@@ -160,7 +160,15 @@ func TestReviewNationalRetryKeepsOriginalCoverage(t *testing.T) {
 		if _, e := s.db.Exec("DELETE FROM health_cooldown"); e != nil {
 			t.Fatal(e)
 		}
-		in, _ := json.Marshal(map[string]string{"Action": "start", "Mode": "national", "Protocol": "tcp", "Family": "IPv4", "Routes": "skip", "Token": token, "RetryOf": parent})
+		payload := map[string]any{"Action": "start", "Mode": "national", "Protocol": "tcp", "Family": "IPv4", "Routes": "skip", "Token": token}
+		if parent != "" {
+			payload["RetryOf"] = parent
+			payload["Routes"] = "deep"
+			payload["External"] = true
+			payload["Bandwidth"] = []string{"unconfirmed"}
+			payload["AcceptBandwidth"] = false
+		}
+		in, _ := json.Marshal(payload)
 		w := httptest.NewRecorder()
 		s.healthAPI(w, httptest.NewRequest("POST", "/api/health?node=hub", bytes.NewReader(in)))
 		if w.Code != 200 {

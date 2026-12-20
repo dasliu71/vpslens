@@ -183,7 +183,7 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		timedOut := m.Status == "timeout" && len(m.Attempts) < healthAttempts
+		timedOut := m.Status == "timeout" && !healthMeasurementFinished(m)
 		m.Province, m.Carrier, m.Protocol, m.Family = t.Province, t.Carrier, t.Protocol, t.Family
 		summarizeHealth(&m)
 		if timedOut {
@@ -490,6 +490,8 @@ func agentHealthLoopWith(ctx context.Context, c Config, worker *routeWorker, cli
 				}
 			}()
 			runner.run(measure, targets, func(v HealthMeasurement) {
+				v.Finished = false
+				v.ValidSamples = 0
 				lk.Lock()
 				result[v.ID] = v
 				lk.Unlock()

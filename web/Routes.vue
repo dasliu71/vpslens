@@ -244,6 +244,8 @@ onUnmounted(() => {
           )
         }}
       </p>
+      <p v-if="r.LegacyEvidence">{{t('旧记录来源（入口精度未核实）','Legacy source (handoff precision not verified)')}} · {{r.LegacyEvidence.Source}} {{r.LegacyEvidence.Revision}}</p>
+      <p v-if="r.Reinterpretation">{{t('按当前目录重算，不是原观测','Reinterpreted with the current catalog, not the original observation')}} · {{stamp(r.Reinterpretation.InterpretedAt)}}<br>{{t('大陆入口','Mainland handoff')}} {{r.Reinterpretation.Details.Entrance||t('未知','Unknown')}} · {{r.Reinterpretation.Details.Source}} {{r.Reinterpretation.Details.Revision}} <span v-if="r.Reinterpretation.Details.Conflict">{{t('证据冲突','Conflicting evidence')}}</span></p>
       <p v-if="r.Tail">{{ t('后段可见网络', 'Downstream network') }} · {{ eventText(r.Tail) }}</p>
       <p v-if="r.CN2Prefixes">
         {{ t('不同的 59.43 子网', 'Distinct 59.43 subnets') }} · {{ r.CN2Prefixes }} × /24 ·

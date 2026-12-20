@@ -104,6 +104,10 @@ func routeEvidence(t Trace, verified []EntranceRecord) RouteEvidence {
 		}
 		previous = h
 	}
+	if e.Conflict {
+		e.Entrance, e.International = "", ""
+		e.EntranceNetwork = 0
+	}
 	if !handoff && visible > 0 && !e.Conflict && t.CN2Prefixes >= 2 {
 		e.International = "CN2 clues"
 	}
@@ -216,4 +220,40 @@ func (c HealthCatalog) validate() error {
 		slots[k] = true
 	}
 	return nil
+}
+
+const routeEvidenceSnapshot = 1
+
+type RouteInterpretation struct {
+	InterpretedAt int64
+	Details       RouteEvidence
+}
+
+type RouteProvenance struct {
+	Source, Revision string
+}
+
+// Never substitute a current catalog lookup for the stored observation.
+// Older reports did not identify which precision rule was used. Expose their
+// provenance but not their unchecked entrance or access conclusions.
+func (t *Trace) interpretStoredRoute(current []EntranceRecord, now int64) {
+	t.mask()
+	t.summarize()
+	t.LegacyEvidence = nil
+	t.Reinterpretation = nil
+	observed := t.Details
+	if t.EvidenceSnapshot != routeEvidenceSnapshot || observed == nil {
+		if observed != nil && (observed.Source != "" || observed.Revision != "") {
+			t.LegacyEvidence = &RouteProvenance{observed.Source, observed.Revision}
+		}
+		safe := routeEvidence(*t, nil)
+		t.Details = &safe
+	}
+	if !t.Reached {
+		t.Details.Access = ""
+	}
+	fresh := routeEvidence(*t, current)
+	if fresh != *t.Details {
+		t.Reinterpretation = &RouteInterpretation{InterpretedAt: now, Details: fresh}
+	}
 }

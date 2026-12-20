@@ -180,6 +180,13 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
+	// A retry is a latency-only operation owned by the parent report.
+	// Ignore unrelated known form options (including from older clients).
+	if in.RetryOf != "" {
+		in.Mode, in.Family, in.Protocol, in.Routes, in.Batch = "", "", "", "skip", ""
+		in.External, in.AcceptBandwidth = false, false
+		in.RouteIDs, in.Targets, in.Bandwidth = nil, nil, nil
+	}
 	if in.Routes == "" {
 		in.Routes = "reference"
 	}
@@ -296,7 +303,7 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 			bad[id] = true
 		}
 		for _, m := range retry.Results {
-			bad[m.ID] = len(m.Attempts) != healthAttempts || m.Status != "success"
+			bad[m.ID] = !m.Finished || m.Status != "success"
 		}
 		selected := targets[:0]
 		for _, t := range targets {
@@ -311,6 +318,10 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if e != nil {
+		if retry != nil {
+			http.Error(w, "catalog changed; review current targets and start a new check", 409)
+			return
+		}
 		w.WriteHeader(400)
 		return
 	}
@@ -323,6 +334,20 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		report.OriginalSet = sum(s.admin + "health/" + healthSet(report.CatalogVersion, original))
 	}
 	setHealthSelection(&report, original, targets)
+	report.PlannedPaths = len(s.healthPathIDs(in.Routes, in.Family, in.RouteIDs))
+	report.PlannedExternal = len(in.Bandwidth)
+	if in.External {
+		svc := s.cfg.HealthServices
+		if svc.Egress != nil {
+			report.PlannedExternal++
+		}
+		if svc.BGP != nil {
+			report.PlannedExternal++
+		}
+		if svc.STUN != nil {
+			report.PlannedExternal++
+		}
+	}
 	report.Stats = summarizeHealthRun(report)
 	if retry != nil {
 		report.Parent = retry.ID

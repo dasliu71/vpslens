@@ -20,6 +20,7 @@ type HealthRun struct {
 	ID, Mode, State, CatalogVersion, Family, Protocol string
 	Started, Ended                                    int64
 	Configured                                        int
+	PlannedPaths, PlannedExternal                     int
 	Network                                           NetworkSettings
 	Results                                           []HealthMeasurement
 }
@@ -88,6 +89,7 @@ func readHealth(rows *sql.Rows) ([]HealthRun, error) {
 		if e := json.Unmarshal(b, &r); e != nil {
 			return nil, e
 		}
+		normalizeHealthRead(&r)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -111,6 +113,9 @@ func findHealth(db *sql.DB, node, id string, byToken bool) (HealthRun, error) {
 		return r, e
 	}
 	e := json.Unmarshal(b, &r)
+	if e == nil {
+		normalizeHealthRead(&r)
+	}
 	return r, e
 }
 func interruptHealth(db *sql.DB, node string) error {
@@ -128,12 +133,7 @@ func interruptHealth(db *sql.DB, node string) error {
 		}
 		r.State = "interrupted"
 		r.Ended = time.Now().Unix()
-		for i := range r.Results {
-			if len(r.Results[i].Attempts) < healthAttempts {
-				r.Results[i].Status = "interrupted"
-			}
-		}
-		r.Stats = summarizeHealthRun(r)
+		normalizeHealthRead(&r)
 		if e := updateHealth(db, node, r); e != nil {
 			return e
 		}
@@ -142,9 +142,10 @@ func interruptHealth(db *sql.DB, node string) error {
 }
 
 type HealthSummary struct {
-	State                    string
-	Started, Ended           int64
-	Configured, Done, Failed int
+	State                           string
+	Started, Ended                  int64
+	Configured, Done, Failed        int
+	Unexecuted, Budget, Unconfirmed int
 }
 
 func healthSummary(db *sql.DB, node string) (HealthSummary, error) {
@@ -160,7 +161,8 @@ func healthSummary(db *sql.DB, node string) (HealthSummary, error) {
 	if e = json.Unmarshal(b, &r); e != nil {
 		return HealthSummary{}, e
 	}
-	return summarizeHealthRun(r), nil
+	normalizeHealthRead(&r)
+	return r.Stats, nil
 }
 
 type HealthSlot struct{ Province, Carrier string }
@@ -174,17 +176,28 @@ func summarizeHealthRun(r HealthRun) HealthSummary {
 		}
 	}
 	for _, m := range r.Results {
-		if len(m.Attempts) == healthAttempts || r.State != "running" && len(m.Attempts) > 0 {
-			add(m.Status == "success" && len(m.Attempts) == healthAttempts)
+		if healthMeasurementFinished(m) {
+			add(m.Status == "success")
 		}
 	}
-	v.Configured += len(r.Paths) + len(r.External)
+	v.Configured += max(r.PlannedPaths, len(r.Paths)) + max(r.PlannedExternal, len(r.External))
 	for _, p := range r.Paths {
-		add(p.Status == "reached" || p.Status == "referenced")
+		if p.Status != "not-run" {
+			add(p.Status == "reached")
+			if p.Status == "unconfirmed" {
+				v.Unconfirmed++
+			}
+		}
 	}
 	for _, x := range r.External {
-		add(x.Status == "success")
+		if x.Status != "not-run" {
+			add(x.Status == "success")
+			if x.Status == "budget" {
+				v.Budget++
+			}
+		}
 	}
+	v.Unexecuted = max(0, v.Configured-v.Done)
 	return v
 }
 
@@ -202,7 +215,45 @@ func settleHealthRun(r *HealthRun) {
 			r.State = "partial"
 		}
 	}
+	normalizeHealthRead(r)
+}
+
+// Read-time normalization also corrects persisted candidate reports without
+// rewriting the original attempts or a previous version's database.
+func normalizeHealthRead(r *HealthRun) {
+	for i := range r.Results {
+		m := &r.Results[i]
+		summarizeHealth(m)
+		if !m.Finished {
+			switch r.State {
+			case "running":
+				m.Status = "running"
+			case "cancelled", "timeout", "interrupted", "transport-interrupted":
+				m.Status = r.State
+			default:
+				m.Status = "not-run"
+			}
+		}
+	}
+	for i := range r.Paths {
+		p := &r.Paths[i]
+		if p.Status == "referenced" {
+			p.Source = "history"
+			p.Status = healthPathVerdict(p.Trace)
+		}
+		if p.Trace != nil && p.Trace.EvidenceSnapshot != routeEvidenceSnapshot {
+			p.Trace.interpretStoredRoute(nil, 0)
+		}
+	}
 	r.Stats = summarizeHealthRun(*r)
+	// Old referenced reports classified every cache hit as success.
+	if r.State == "complete" && r.Stats.Failed > 0 {
+		r.State = "partial"
+		if r.Stats.Done == r.Stats.Failed {
+			r.State = "failed"
+		}
+		r.Stats.State = r.State
+	}
 }
 
 func setHealthSelection(r *HealthRun, original, selected []HealthTarget) {

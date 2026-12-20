@@ -22,6 +22,8 @@ type HealthMeasurement struct {
 	Attempts                                []HealthSample
 	Median                                  *float64
 	Status                                  string
+	Finished                                bool `json:",omitempty"`
+	ValidSamples                            int  `json:",omitempty"`
 }
 
 type tcpDial func(context.Context, string, string) (net.Conn, error)
@@ -54,6 +56,17 @@ func measureHealthTCP(ctx context.Context, endpoint netip.AddrPort, dial tcpDial
 	}
 }
 
+func healthMeasurementFinished(m HealthMeasurement) bool {
+	if len(m.Attempts) != healthAttempts {
+		return false
+	}
+	for _, a := range m.Attempts {
+		if a.Failure == "cancelled" {
+			return false
+		}
+	}
+	return true
+}
 func summarizeHealth(m *HealthMeasurement) {
 	m.Median = nil
 	var ok []float64
@@ -62,6 +75,8 @@ func summarizeHealth(m *HealthMeasurement) {
 			ok = append(ok, *s.MS)
 		}
 	}
+	m.ValidSamples = len(ok)
+	m.Finished = healthMeasurementFinished(*m)
 	if len(ok) < 3 {
 		m.Status = "insufficient"
 		if len(ok) == 0 {
@@ -72,6 +87,9 @@ func summarizeHealth(m *HealthMeasurement) {
 	sort.Float64s(ok)
 	m.Median = number((ok[(len(ok)-1)/2] + ok[len(ok)/2]) / 2)
 	m.Status = "success"
+	if !m.Finished {
+		m.Status = "running"
+	}
 }
 
 type NetworkSettings struct {

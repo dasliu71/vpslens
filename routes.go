@@ -79,10 +79,13 @@ type Hop struct {
 }
 type Trace struct {
 	// Only the selected method owns Hops. Never splice two routes.
-	Alternate string         `json:",omitempty"`
-	Details   *RouteEvidence `json:",omitempty"`
-	Attempts  []RouteAttempt `json:",omitempty"`
-	RouteKey  string         `json:"_routeKey,omitempty"`
+	Alternate        string               `json:",omitempty"`
+	Details          *RouteEvidence       `json:",omitempty"`
+	EvidenceSnapshot int                  `json:",omitempty"`
+	Reinterpretation *RouteInterpretation `json:",omitempty"`
+	LegacyEvidence   *RouteProvenance     `json:",omitempty"`
+	Attempts         []RouteAttempt       `json:",omitempty"`
+	RouteKey         string               `json:"_routeKey,omitempty"`
 
 	TCPAt int64    `json:",omitempty"`
 	TCPMS *float64 `json:",omitempty"`
@@ -704,6 +707,9 @@ func (s *server) saveTrace(id string, t Trace) error {
 	}
 	ev := routeEvidence(t, s.cfg.EntranceRecords)
 	t.Details = &ev
+	t.EvidenceSnapshot = routeEvidenceSnapshot
+	t.Reinterpretation = nil
+	t.LegacyEvidence = nil
 	t.mask()
 	body, e := json.Marshal(t)
 	if e != nil {
@@ -801,24 +807,11 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		t.RouteKey = ""
-		t.mask()
-		t.summarize()
-		if id != s.cfg.Name {
-			ev := routeEvidence(t, s.cfg.EntranceRecords)
-			t.Details = &ev
-		} else if t.Details == nil {
-			ev := routeEvidence(t, nil)
-			t.Details = &ev
-		}
+		t.interpretStoredRoute(s.cfg.EntranceRecords, time.Now().Unix())
 		if history != "" {
 			t.Hops = nil
 		}
 		out = append(out, t)
-	}
-	for i := range out {
-		if !out[i].Reached && out[i].Details != nil {
-			out[i].Details.Access = ""
-		}
 	}
 	repeats(out)
 	jsonOut(w, out)

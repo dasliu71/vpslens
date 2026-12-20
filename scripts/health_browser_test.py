@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import socket
 import subprocess
 import tempfile
@@ -85,7 +86,69 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.get_by_role("button", name="开始体检").wait_for()
         assert requests[-2:] == [{"Action":"cancel","ID":run["ID"]},{"Action":"delete","ID":run["ID"]}]
         assert page.request.get(base+"/api/health?node="+peers[0]).json()==[]
-        print("compiled health UI: batch success/failure, duplicate click, reload, remote cancel/delete")
+        # Populate deterministic reports only in the temporary fixture database.
+        # The compiled page still reads them through the real authenticated API.
+        now = int(time.time())
+        def row(id, count, ms):
+            return dict(ID=id, Province="JX", Carrier="telecom", Protocol="tcp", Family="IPv4",
+                        Attempts=[dict(MS=ms, Failure="") for _ in range(count)], Median=ms, Status="success")
+        def fixture(id, at, count, ms, state):
+            return dict(ID=id, Mode="national", Protocol="tcp", Family="IPv4", State=state, Started=at,
+                        Ended=at+1, Configured=1, TargetSet="fixture-choice", Network={},
+                        Coverage=[dict(Province="JX",Carrier="telecom")], Results=[row("fixture",count,ms)])
+        with sqlite3.connect(Path(work,"vpslens.db")) as db:
+            for i,(id,count,ms,state) in enumerate([("original",5,9,"complete"),("partial",3,3,"cancelled"),("latest",5,6,"complete")]):
+                at=now-12+i*3
+                db.execute("INSERT INTO health_runs VALUES(?,?,?,?,?)",(peers[0],id,at,id,json.dumps(fixture(id,at,count,ms,state))))
+            db.execute("INSERT INTO health_runs VALUES(?,?,?,?,?)",("fixture-hub","local",now,"local",json.dumps(fixture("local",now,3,3,"cancelled"))))
+            db.execute("INSERT INTO health_cooldown VALUES(?,?)",("fixture-hub",now))
+        page.reload()
+        history=page.get_by_label("历史报告")
+        history.select_option("partial")
+        cell=page.locator("tbody button").first
+        cell.wait_for()
+        page.get_by_label("对比报告").select_option("original")
+        assert "-6.0 ms" not in cell.inner_text()
+        cell.click()
+        assert "已取消" in page.locator(".health aside h3").first.inner_text()
+        page.get_by_role("button",name="导出脱敏 JSON").click()
+        preview=page.get_by_label("脱敏预览")
+        snapshot=preview.input_value()
+        assert json.loads(snapshot)["Results"][0]["Median"]==3
+        page.get_by_role("button",name="删除报告").click()
+        for _ in range(2):
+            page.wait_for_event("response",predicate=lambda r:r.url.endswith("/api/health?node="+peers[0]) and r.request.method=="GET",timeout=7000)
+        assert preview.input_value()==snapshot
+        assert page.get_by_role("button",name="确认删除").is_visible()
+        assert page.get_by_role("button",name="关闭详情").is_visible()
+        with page.expect_download() as exported:
+            page.get_by_role("button",name="下载预览内容").click()
+        assert Path(exported.value.path()).read_text()==snapshot
+        history.select_option("latest")
+        assert preview.count()==0
+        assert page.get_by_role("button",name="确认删除").count()==0
+        assert page.get_by_role("button",name="关闭详情").count()==0
+        assert "-3.0 ms" in cell.inner_text()
+        # Pause the actual start through the normal cooldown. Only the catalog
+        # presentation is augmented; no synthetic return target is contacted.
+        def add_form_fields(route):
+            current=route.fetch().json()
+            current["ReturnTargets"]=[dict(ID="synthetic-return",Family="IPv4")]
+            current["Bandwidth"]=[dict(ID="synthetic-bandwidth",Region="fixture")]
+            route.fulfill(json=current)
+        page.route("**/api/health?node=fixture-hub&catalog=1",add_form_fields)
+        page.get_by_role("button",name="‹ 返回").click()
+        page.locator("h1 select").select_option(label="fixture-hub")
+        page.get_by_role("button",name="网络体检 · 查看报告或选择项目 ›").click()
+        page.get_by_label("回程路径").select_option("deep")
+        page.get_by_label("synthetic-return").check()
+        page.get_by_label("带宽 · synthetic-bandwidth").check()
+        with page.expect_response(lambda r:r.url.endswith("/api/health?node=fixture-hub") and r.request.method=="POST") as retry:
+            page.get_by_role("button",name="只重测失败项").click()
+        assert set(retry.value.request.post_data_json)=={"Action","Token","RetryOf"}
+        assert retry.value.status==429
+        print("compiled health UI: batch; polling preserves details, preview and deletion; switching clears them; partial excluded from delta; retry body minimal")
+
     finally:
         if browser:
             browser.close()
