@@ -1,6 +1,6 @@
 # Changelog
 
-## 6.4.0-rc.1 · Network diagnostics / 网络诊断候选版
+## 6.4.0 · Network diagnostics / 网络诊断
 
 - Remove browser speed testing. Keep old data for rollback. Compare visible route segments with separate estimates for TCP and UDP. Route labels describe observations and cannot verify a commercial service tier.
 - Add opt-in directory checks, regional paths, public connectivity checks, bounded HTTPS transfers and export summaries. See [scope and privacy](docs/network-health.md).

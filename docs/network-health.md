@@ -1,6 +1,6 @@
 # Network health / 网络体检
 
-## 6.4 candidate / 候选版
+## 6.4.0
 
 Device testing and its HTTP routes have been retired. Existing local speed records stay in the database for rollback. The server keeps up to 100 reports per node for 90 days. Manual UDP observations for configured return targets enter the normal trace history, even when their report is deleted. History reuse requires a matching target fingerprint, address family, method and observation within 15 minutes. No match is unmeasured. An unconfirmed endpoint is counted separately.
 
@@ -45,7 +45,7 @@ Health tables are additive and separate from monitoring history. No saved creden
 
 ## Agents / 多机
 
-Set `EnableHealthAgent: true` only on nodes that should accept health jobs, and use the same approved catalog on hub and agent. The agent checks the target set locally before measuring. It polls the existing HTTPS hub, with no inbound port or remote command. Older agents continue monitoring and are shown as unavailable for health runs. Agent jobs support national/custom latency; optional egress, routes and bandwidth are hub-only in this candidate.
+Set `EnableHealthAgent: true` only on nodes that should accept health jobs, and use the same approved catalog on hub and agent. The agent checks the target set locally before measuring. It polls the existing HTTPS hub, with no inbound port or remote command. Older agents continue monitoring and are shown as unavailable for health runs. Agent jobs support national/custom latency; optional egress, routes and bandwidth are hub-only in this version.
 
 只有需要参加体检的 Agent 才设置 `EnableHealthAgent: true`，并与面板配置相同的获准目标目录。Agent 从现有 HTTPS 面板主动领取，核对本机目录，不新增监听端口。旧 Agent 的日常监控不变。当前候选分支的 Agent 支持全国和自定义延迟，回程及外部适配器仅面板本机启用。
 

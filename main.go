@@ -29,7 +29,7 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-const version = "6.4.0-rc.1"
+const version = "6.4.0"
 
 type Config struct {
 	EnableHealthAgent bool
