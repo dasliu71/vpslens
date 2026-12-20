@@ -143,22 +143,6 @@ def test():
                 page.locator('.bottom button',has_text='对比').click()
                 page.wait_for_selector('.comprow')
                 page.locator('.compare input').check()
-                page.locator('.bottom button',has_text='测速').click()
-                page.locator('.speedpanel .primary').click()
-                page.wait_for_selector('.speedpanel .record')
-                page.locator('button',has_text='标准测速').click()
-                page.locator('.speedpanel .primary').click()
-                page.get_by_text('确认使用流量并开始').click()
-                page.locator(".speedpanel .record").nth(1).wait_for(timeout=12000)
-                out=page.request.get(base+'/api/speeds').json()[0]
-                assert out['Up']>0 and out['Down']>0 and out['Latency']>0,out
-                page.locator('button',has_text='深度测速').click()
-                page.locator('.speedpanel .primary').click()
-                assert '30 MiB' in page.locator('.speedpanel').inner_text()
-                page.get_by_text('确认使用流量并开始').click()
-                page.locator('.speedpanel .record').nth(2).wait_for(timeout=25000)
-                deep=page.request.get(base+'/api/speeds').json()[0]
-                assert deep['Attempts']==12 and deep['Up']>0 and deep['Loaded']>0,deep
                 page.locator('.bottom button',has_text='总览').click()
                 page.locator('.hostcard',has_text='开发测试').click()
                 page.locator('.flow button').click()
@@ -183,36 +167,16 @@ def test():
                         assert not page.request.get(base+'/api/live').json()[0]['Usage'].get('Calibration')
                 page.get_by_text('完成').click()
                 print('PASS decimal and zero calibration input, validated against interface availability')
-                # A reverse proxy sends the web shell on the primary measurement path.
-                page.route(base+'/measure?*',lambda route:route.fulfill(status=200,content_type='text/html',body='<html/>'))
-                def home_run(button):
-                    with page.expect_response(lambda r:r.url==base+'/api/speeds' and r.request.method=='POST',timeout=15000) as resp:
-                        button.click()
-                    assert resp.value.status==204
-                    page.locator('.local .start',has_text='开始测速').wait_for()
-                    return page.request.get(base+'/api/speeds').json()[0]
-                home=home_run(page.locator('.local .start'))
-                assert home['Up']>0 and home['Down']>0 and home['Mode']=='standard',home
-                page.route(base+'/api/measure?*upload=1048576',lambda route:route.fulfill(status=413))
-                limited=home_run(page.locator('.local .start'))
-                assert limited['Down']>0 and limited['Failure']=='up/413' and limited['Up'] is None,limited
-                assert '413' in page.locator('.local .bad').inner_text()
-                errors[:]=[e for e in errors if '413' not in e]
-                retried=home_run(page.locator('.local button',has_text='仅重试上传'))
-                assert retried['Up']>0 and retried['Down'] is None and not retried.get('Failure'),retried
-                page.locator('.local',has_text='上次下载').wait_for()
-                page.route(base+'/api/measure?*',lambda route:route.fulfill(status=404))
-                blocked=home_run(page.locator('.local .start'))
-                assert blocked['Failure']=='ping/404' and blocked['Down'] is None,blocked
-                errors[:]=[e for e in errors if '404' not in e]
-                print('PASS homepage throughput, proxy fallback, HTTP 413 partial success, smaller upload retry, HTTP 404')
+                assert page.locator('.speedpanel,.local .start').count()==0
+                for path in ['/api/speeds','/measure','/api/measure','/api/ticket']:
+                    assert page.request.get(base+path).status==404
                 page.locator('.bottom button',has_text='设置').click()
                 page.get_by_text('退出登录').click()
                 page.wait_for_selector('.access')
                 assert page.request.get(base+'/api/live').status==401
                 assert not errors,errors
                 browser.close()
-                print('PASS Chromium: real local TCP success/failure, 24h overview & default detail, 1440 simulated probes, five time ranges, usage, CPU, dark theme, 3 failures, node isolation, widths 320/375/390/430, compare, quick/standard/deep loopback transfers, logout')
+                print('PASS Chromium: real local TCP success/failure, 24h overview & default detail, 1440 simulated probes, five time ranges, usage, CPU, dark theme, 3 failures, node isolation, widths 320/375/390/430, compare, retired speed UI, logout')
         finally:
             proc.terminate();proc.wait(5)
 if __name__=='__main__':test()

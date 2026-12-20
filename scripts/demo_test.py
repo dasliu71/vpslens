@@ -14,8 +14,8 @@ with sync_playwright() as pw:
         page.wait_for_timeout(450)
         assert not errors,errors
         page.set_default_timeout(4500)
-        assert page.locator('.choices a').count()==6
-        for scene in ['routes','traffic','speed','single','fleet','compare']:
+        assert page.locator('.choices a').count()==5
+        for scene in ['routes','traffic','single','fleet','compare']:
             page.locator('.choices a[href="#'+scene+'"]').click()
             page.wait_for_selector('a[href="#guide"]')
             if scene=='routes':
@@ -27,13 +27,11 @@ with sync_playwright() as pw:
                 for index,style in [(0,'normal'),(1,'warn'),(2,'critical'),(1,'warn')]:
                     page.locator('.tabs button').nth(index).click()
                     assert style in (bar.get_attribute('class') or 'normal')
-            if scene=='speed':
-                assert all(x in page.locator('main').inner_text() for x in ['Aurora','Birch','Cedar'])
             for width in [320,390,1024,390]:
                 page.set_viewport_size({'width':width,'height':844})
                 assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth'),(scene,width)
             if scene=='compare': break
-            if '--screenshots' in sys.argv and scene in ['routes','traffic','speed']:
+            if '--screenshots' in sys.argv and scene in ['routes','traffic']:
                 page.wait_for_timeout(180)
                 page.screenshot(path='docs/'+lang[:2]+'-'+scene+'.png')
             page.locator('a[href="#guide"]').click()
@@ -59,7 +57,7 @@ with sync_playwright() as pw:
         page.locator('.fleetgrid .hostcard button').first.click()
         page.wait_for_selector('.probe')
         assert page.locator('.probe').count()==4
-        assert page.locator('.local button').is_disabled()
+        assert page.locator('.local button').count()==0
         for w in [320,390,430,1024,390]:
             page.set_viewport_size({'width':w,'height':844})
             assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')

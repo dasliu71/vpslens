@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.4.0 · Network diagnostics / 网络诊断
+
+- Remove browser speed testing. Keep old data for rollback. Compare visible route segments with separate estimates for TCP and UDP. Route labels describe observations and cannot verify a commercial service tier.
+- Add opt-in directory checks, regional paths, public connectivity checks, bounded HTTPS transfers and export summaries. See [scope and privacy](docs/network-health.md).
+- Refresh idle report history once per minute and on foreground return. Host metrics keep their five-second interval.
+
+移除手机本地测速，保留旧数据。回程分段判读，TCP 和 UDP 独立显示。新增可选全国建连、四地回程、外部查询、限量传输及脱敏摘要。实际可测数量以现场结果为准。
+
 ## 6.3.0 · On-demand network health / 手动网络体检
 
 - Manual VPS-origin health reports are separate from monitoring history. The nationwide matrix displays unavailable slots rather than assuming coverage.

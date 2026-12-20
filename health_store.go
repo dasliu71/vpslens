@@ -52,7 +52,7 @@ func insertHealth(db *sql.DB, node, token string, r HealthRun) error {
 		return e
 	}
 	if _, e = tx.Exec(`DELETE FROM health_runs WHERE node=? AND (stamp<? OR id IN (
- SELECT id FROM health_runs WHERE node=? ORDER BY stamp DESC,id LIMIT -1 OFFSET 30))`, node, r.Started-90*day, node); e != nil {
+ SELECT id FROM health_runs WHERE node=? ORDER BY stamp DESC,id LIMIT -1 OFFSET 100))`, node, r.Started-90*day, node); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -63,7 +63,7 @@ func updateHealth(db *sql.DB, node string, r HealthRun) error {
 	if e != nil {
 		return e
 	}
-	if len(body) > 256*1024 {
+	if len(body) > 512*1024 {
 		return errors.New("health result too large")
 	}
 	res, e := db.Exec("UPDATE health_runs SET payload=? WHERE node=? AND id=?", body, node, r.ID)
@@ -96,7 +96,7 @@ func readHealth(rows *sql.Rows) ([]HealthRun, error) {
 }
 
 func listHealth(db *sql.DB, node string) ([]HealthRun, error) {
-	rows, e := db.Query("SELECT payload FROM health_runs WHERE node=? AND stamp>=? ORDER BY stamp DESC,id LIMIT 30", node, time.Now().Unix()-90*day)
+	rows, e := db.Query("SELECT payload FROM health_runs WHERE node=? AND stamp>=? ORDER BY stamp DESC,id LIMIT 100", node, time.Now().Unix()-90*day)
 	if e != nil {
 		return nil, e
 	}
@@ -182,11 +182,13 @@ func summarizeHealthRun(r HealthRun) HealthSummary {
 	}
 	v.Configured += max(r.PlannedPaths, len(r.Paths)) + max(r.PlannedExternal, len(r.External))
 	for _, p := range r.Paths {
-		if p.Status != "not-run" {
+		switch p.Status {
+		case "unconfirmed":
+			v.Done++
+			v.Unconfirmed++
+		case "not-run", "unavailable", "no-history":
+		default:
 			add(p.Status == "reached")
-			if p.Status == "unconfirmed" {
-				v.Unconfirmed++
-			}
 		}
 	}
 	for _, x := range r.External {
@@ -203,7 +205,11 @@ func summarizeHealthRun(r HealthRun) HealthSummary {
 
 func healthOutcome(v HealthSummary) string {
 	switch {
-	case v.Configured == 0 || v.Done == v.Configured && v.Failed == 0:
+	case v.Done == 0:
+		return "not-run"
+	case v.Unconfirmed > 0 || v.Unexecuted > 0:
+		return "partial"
+	case v.Done == v.Configured && v.Failed == 0:
 		return "complete"
 	case v.Done == v.Failed:
 		return "failed"
@@ -238,6 +244,12 @@ func normalizeHealthRead(r *HealthRun) {
 	}
 	for i := range r.Paths {
 		p := &r.Paths[i]
+		if p.Mode == "reference" && p.Trace == nil && p.Status == "unavailable" {
+			p.Status = "no-history"
+		}
+		if p.Trace != nil && p.Trace.Quality == nil {
+			p.Trace.Quality = qualityLabel(p.Trace.Hops)
+		}
 		if p.Status == "referenced" {
 			p.Source = "history"
 			p.Status = healthPathVerdict(p.Trace)
@@ -249,7 +261,7 @@ func normalizeHealthRead(r *HealthRun) {
 	r.Stats = summarizeHealthRun(*r)
 	// A legacy cache hit counted as a pass even in a mixed report.
 	// Re-evaluate derived outcomes only, preserving explicit stop reasons.
-	if r.State == "complete" || r.State == "partial" {
+	if r.State == "complete" || r.State == "partial" || (r.State == "failed" && len(r.Paths) > 0) {
 		r.State = healthOutcome(r.Stats)
 		r.Stats.State = r.State
 	}

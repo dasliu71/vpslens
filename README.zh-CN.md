@@ -8,7 +8,7 @@
 
 <a href="https://dasliu71.github.io/vpslens/#single"><img src="docs/zh.png" width="32%" alt="单机监控"></a> <a href="https://dasliu71.github.io/vpslens/#fleet"><img src="docs/zh-fleet.png" width="32%" alt="多机总览"></a> <a href="https://dasliu71.github.io/vpslens/#compare"><img src="docs/zh-compare.png" width="32%" alt="晚高峰排名"></a>
 
-[单机监控](https://dasliu71.github.io/vpslens/#single) · [多机总览](https://dasliu71.github.io/vpslens/#fleet) · [晚高峰对比](https://dasliu71.github.io/vpslens/#compare) · [回程线路](https://dasliu71.github.io/vpslens/#routes) · [流量预测](https://dasliu71.github.io/vpslens/#traffic) · [本地测速](https://dasliu71.github.io/vpslens/#speed)
+[单机监控](https://dasliu71.github.io/vpslens/#single) · [多机总览](https://dasliu71.github.io/vpslens/#fleet) · [晚高峰对比](https://dasliu71.github.io/vpslens/#compare) · [回程线路](https://dasliu71.github.io/vpslens/#routes) · [流量预测](https://dasliu71.github.io/vpslens/#traffic) · [网络体检](docs/network-health.md)
 
 ## 哪台 VPS 更适合晚上用？
 
@@ -30,7 +30,7 @@
 
 ## 从一次卡顿查到续费决定
 
-<a href="https://dasliu71.github.io/vpslens/#routes"><img src="docs/zh-routes.png" width="32%" alt="回程补测"></a> <a href="https://dasliu71.github.io/vpslens/#traffic"><img src="docs/zh-traffic.png" width="32%" alt="流量预警"></a> <a href="https://dasliu71.github.io/vpslens/#speed"><img src="docs/zh-speed.png" width="32%" alt="同批测速"></a>
+<a href="https://dasliu71.github.io/vpslens/#routes"><img src="docs/zh-routes.png" width="32%" alt="回程补测"></a> <a href="https://dasliu71.github.io/vpslens/#traffic"><img src="docs/zh-traffic.png" width="32%" alt="流量预警"></a>
 
 | 想知道什么 | 打开演示试一试 |
 | --- | --- |
@@ -39,7 +39,7 @@
 | 哪台更值得留？ | [总览](https://dasliu71.github.io/vpslens/#fleet)查月费、到期日和用量，再[同目标对比](https://dasliu71.github.io/vpslens/#compare)全天与晚高峰。 |
 | 回程为什么有星号？ | [展开第二条线路](https://dasliu71.github.io/vpslens/#routes)看 UDP 未确认终点后的 ICMP 补测。脱敏跳点与离线 ASN 提供 CN2、163、AS4837、CMIN2 等线路线索。缺跳不能证明丢包，线路特征不能证明 GIA 等商业等级。 |
 | 流量够用到重置吗？ | [切换正常、预警、超额](https://dasliu71.github.io/vpslens/#traffic)。自定义重置日与计费方向，主机可手动校准。采满一天且覆盖率达到 98% 后预测，账单以服务商为准。 |
-| 用手机连哪台更快？ | [比较同批次测速](https://dasliu71.github.io/vpslens/#speed)的响应、抖动、下载和上传。标准测试每台约 5 MiB，上传失败可单独重试。浏览器实际 HTTP 路径包含代理和 CDN 的影响。 |
+| 哪条线路更稳定？ | 比较同目标的延迟、失败率和回程。手动网络体检从 VPS 发起。 |
 
 ## 部署与隐私
 

@@ -13,3 +13,8 @@ The embedded ASN snapshot is derived from IPtoASN (PDDL 1.0).
 See licenses/IPtoASN.txt. The snapshot is data, not a license grant over
 third-party names, networks or trademarks. Local builds using other C
 libraries may require different notices and distribution steps.
+
+IP Geolocation by DB-IP (https://db-ip.com), IP to Country Lite, December 2026.
+Licensed under CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+cn.txt is a filtered, repacked list of CN ranges, generated with scripts/pack_geo.py.
+Country estimates are approximate and do not certify a physical handoff or service tier.

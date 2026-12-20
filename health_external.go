@@ -248,6 +248,8 @@ type HealthSpeedEndpoint struct {
 	Endpoint   HealthHTTPS
 }
 type HealthExternalResult struct {
+	Holder                   string `json:",omitempty"`
+	Neighbours               int    `json:",omitempty"`
 	Mapping                  string `json:",omitempty"`
 	Kind, ID, Region, Status string
 	BGP                      *HealthBGP `json:",omitempty"`
@@ -298,7 +300,7 @@ func (m *meter) reserveHealthBytes(total int64, limitMiB int) bool {
 	if limitMiB == 0 {
 		limitMiB = 128
 	}
-	if total <= 0 || m.used+total > int64(limitMiB)<<20 || m.active != 0 || m.requests >= 600 {
+	if total <= 0 || m.used+total > int64(limitMiB)<<20 || m.requests >= 600 {
 		return false
 	}
 	m.used += total

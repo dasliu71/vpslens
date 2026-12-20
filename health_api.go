@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -110,6 +111,12 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 					bands = append(bands, map[string]string{"ID": b.ID, "Region": b.Region})
 				}
 			}
+			if s.cfg.HealthServices == nil {
+				queries = true
+				for _, v := range publicSites {
+					bands = append(bands, map[string]string{"ID": v.ID, "Region": v.Region})
+				}
+			}
 			returnTargets := []map[string]string{}
 			for id, addr := range s.cfg.Returns {
 				if ip, e := netip.ParseAddr(addr); e == nil {
@@ -121,7 +128,7 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			sort.Slice(returnTargets, func(i, j int) bool { return returnTargets[i]["ID"] < returnTargets[j]["ID"] })
-			jsonOut(w, map[string]any{"ReturnTargets": returnTargets, "Regions": healthRegions, "Carriers": healthCarriers, "Targets": list, "Queries": queries, "Bandwidth": bands})
+			jsonOut(w, map[string]any{"PublicServices": s.cfg.HealthServices == nil, "Directory": s.cfg.HealthCatalog == nil || len(s.cfg.HealthCatalog.Targets) == 0, "ReturnTargets": returnTargets, "Regions": healthRegions, "Carriers": healthCarriers, "Targets": list, "Queries": queries, "Bandwidth": bands})
 			return
 		}
 		runs, e := listHealth(s.db, node)
@@ -143,6 +150,9 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		PublicServices                                                    bool
+		UseDirectory                                                      bool
+		Region                                                            string
 		External, AcceptBandwidth                                         bool
 		Bandwidth                                                         []string
 		Action, ID, Token, Mode, Protocol, Family, Routes, RetryOf, Batch string
@@ -184,13 +194,14 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 	// Ignore unrelated known form options (including from older clients).
 	if in.RetryOf != "" {
 		in.Mode, in.Family, in.Protocol, in.Routes, in.Batch = "", "", "", "skip", ""
+		in.PublicServices = false
 		in.External, in.AcceptBandwidth = false, false
 		in.RouteIDs, in.Targets, in.Bandwidth = nil, nil, nil
 	}
 	if in.Routes == "" {
 		in.Routes = "reference"
 	}
-	if in.Routes != "skip" && in.Routes != "reference" && in.Routes != "retest" && in.Routes != "deep" {
+	if in.Routes != "matrix" && in.Routes != "skip" && in.Routes != "reference" && in.Routes != "retest" && in.Routes != "deep" {
 		w.WriteHeader(400)
 		return
 	}
@@ -246,14 +257,25 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(429)
 		return
 	}
-	if in.External && (s.cfg.HealthServices == nil || s.cfg.HealthServices.Egress == nil && s.cfg.HealthServices.STUN == nil) || len(in.Bandwidth) > 3 || len(in.Bandwidth) > 0 && (!in.AcceptBandwidth || s.cfg.HealthServices == nil) {
+	if in.PublicServices {
+		if s.cfg.HealthServices != nil || len(in.Bandwidth) > 3 || len(in.Bandwidth) > 0 && !in.AcceptBandwidth {
+			w.WriteHeader(400)
+			return
+		}
+	} else if in.External && (s.cfg.HealthServices == nil || s.cfg.HealthServices.Egress == nil && s.cfg.HealthServices.STUN == nil) || len(in.Bandwidth) > 3 || len(in.Bandwidth) > 0 && (!in.AcceptBandwidth || s.cfg.HealthServices == nil) {
 		w.WriteHeader(400)
 		return
 	}
 	if len(in.Bandwidth) > 0 {
 		available := map[string]bool{}
-		for _, v := range s.cfg.HealthServices.Bandwidth {
-			available[v.ID] = true
+		if in.PublicServices {
+			for _, v := range publicSites {
+				available[v.ID] = true
+			}
+		} else {
+			for _, v := range s.cfg.HealthServices.Bandwidth {
+				available[v.ID] = true
+			}
 		}
 		for _, id := range in.Bandwidth {
 			if !available[id] {
@@ -284,9 +306,32 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	targets, e := s.healthTargets(in.Mode, in.Family, in.Protocol, in.Targets)
+	if retry != nil && retry.CatalogVersion == regionalVersion {
+		in.UseDirectory = true
+	}
+	if in.UseDirectory {
+		if e != nil || in.Mode != "national" || in.Protocol != "tcp" || (s.cfg.HealthCatalog != nil && len(s.cfg.HealthCatalog.Targets) > 0) || in.Batch != "" {
+			w.WriteHeader(400)
+			return
+		}
+		targets = pinPublicDirectory(r.Context(), in.Family)
+	}
+	matrix := in.Routes == "matrix"
+	if matrix {
+		if in.Region == "" {
+			in.Region = "JX"
+		}
+		if !in.UseDirectory || !slices.Contains(healthRegions, in.Region) || slices.Contains([]string{"BJ", "SH", "GD"}, in.Region) {
+			w.WriteHeader(400)
+			return
+		}
+	}
 	original := append([]HealthTarget(nil), targets...)
 	catalogVersion := ""
-	if in.Mode != "common" && s.cfg.HealthCatalog != nil {
+	if in.UseDirectory {
+		catalogVersion = regionalVersion
+	}
+	if !in.UseDirectory && in.Mode != "common" && s.cfg.HealthCatalog != nil {
 		catalogVersion = s.cfg.HealthCatalog.Version
 	}
 	if e == nil && retry != nil {
@@ -326,17 +371,21 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report := HealthRun{ID: randomID(), Batch: in.Batch, State: "running", Started: now, Mode: in.Mode, Family: in.Family, Protocol: in.Protocol, Configured: len(targets), Network: readNetworkSettings(), Results: []HealthMeasurement{}}
-	if in.Mode != "common" && s.cfg.HealthCatalog != nil {
-		report.CatalogVersion = s.cfg.HealthCatalog.Version
-	}
+
+	report.CatalogVersion = catalogVersion
 	report.TargetSet = sum(s.admin + "health/" + healthSet(report.CatalogVersion, targets))
 	if retry != nil {
 		report.OriginalSet = sum(s.admin + "health/" + healthSet(report.CatalogVersion, original))
 	}
 	setHealthSelection(&report, original, targets)
 	report.PlannedPaths = len(s.healthPathIDs(in.Routes, in.Family, in.RouteIDs))
+	if matrix {
+		report.PlannedPaths = 24
+	}
 	report.PlannedExternal = len(in.Bandwidth)
-	if in.External {
+	if in.External && in.PublicServices {
+		report.PlannedExternal += 3
+	} else if in.External {
 		svc := s.cfg.HealthServices
 		if svc.Egress != nil {
 			report.PlannedExternal++
@@ -347,6 +396,10 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		if svc.STUN != nil {
 			report.PlannedExternal++
 		}
+	}
+	if len(targets) == 0 && (in.Mode == "national" || len(s.healthPathIDs(in.Routes, in.Family, in.RouteIDs)) == 0 && report.PlannedExternal == 0) {
+		http.Error(w, "no matching targets", 422)
+		return
 	}
 	report.Stats = summarizeHealthRun(report)
 	if retry != nil {
@@ -362,7 +415,7 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.current = report.ID
-	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(c.ctx, 14*time.Minute)
 	c.cancel = cancel
 	c.wait.Add(1)
 	out := report
@@ -377,7 +430,10 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		if c.measurement != nil {
 			runner = *c.measurement
 		}
-		measure, stopMeasure := context.WithTimeout(ctx, 5*time.Minute)
+		if in.UseDirectory {
+			runner.ten = true
+		}
+		measure, stopMeasure := context.WithTimeout(ctx, 8*time.Minute)
 		runner.run(measure, targets, func(m HealthMeasurement) {
 			lk.Lock()
 			defer lk.Unlock()
@@ -405,8 +461,16 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 			out.State = "timeout"
 		}
 		if ctx.Err() == nil {
-			out.Paths = s.healthPaths(ctx, in.Routes, in.Family, in.RouteIDs)
-			out.External = s.healthExternal(ctx, in.External, in.Bandwidth)
+			if matrix {
+				out.Paths = regionalRoutes(ctx, targets, in.Region, s.cfg.EntranceRecords)
+			} else {
+				out.Paths = s.healthPaths(ctx, in.Routes, in.Family, in.RouteIDs)
+			}
+			if in.PublicServices {
+				out.External = s.publicChecks(ctx, in.Family, in.External, in.Bandwidth)
+			} else {
+				out.External = s.healthExternal(ctx, in.External, in.Bandwidth)
+			}
 		}
 		if ctx.Err() != nil && out.State != "failed" {
 			switch {

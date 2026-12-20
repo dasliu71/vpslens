@@ -18,6 +18,7 @@ type HealthSample struct {
 }
 
 type HealthMeasurement struct {
+	Planned                                 int `json:",omitempty"`
 	ID, Province, Carrier, Protocol, Family string
 	Attempts                                []HealthSample
 	Median                                  *float64
@@ -56,8 +57,14 @@ func measureHealthTCP(ctx context.Context, endpoint netip.AddrPort, dial tcpDial
 	}
 }
 
+func (m HealthMeasurement) count() int {
+	if m.Planned == 10 {
+		return 10
+	}
+	return healthAttempts
+}
 func healthMeasurementFinished(m HealthMeasurement) bool {
-	if len(m.Attempts) != healthAttempts {
+	if len(m.Attempts) != m.count() {
 		return false
 	}
 	for _, a := range m.Attempts {
@@ -77,7 +84,7 @@ func summarizeHealth(m *HealthMeasurement) {
 	}
 	m.ValidSamples = len(ok)
 	m.Finished = healthMeasurementFinished(*m)
-	if len(ok) < 3 {
+	if len(ok) < m.count()/2+1 {
 		m.Status = "insufficient"
 		if len(ok) == 0 {
 			m.Status = "failed"
@@ -93,6 +100,7 @@ func summarizeHealth(m *HealthMeasurement) {
 }
 
 type NetworkSettings struct {
+	MTU                                           int `json:",omitempty"`
 	Congestion, DefaultQueue, TCPReceive, TCPSend string
 }
 
@@ -110,7 +118,15 @@ func readNetworkSettings() NetworkSettings {
 		}
 		return strings.Join(strings.Fields(string(buf[:n])), " ")
 	}
-	return NetworkSettings{
+	mtu := 0
+	if n, e := net.Interfaces(); e == nil {
+		for _, v := range n {
+			if v.Flags&net.FlagUp != 0 && v.Flags&net.FlagLoopback == 0 && v.MTU > 0 && (mtu == 0 || v.MTU < mtu) {
+				mtu = v.MTU
+			}
+		}
+	}
+	return NetworkSettings{MTU: mtu,
 		Congestion:   read("/proc/sys/net/ipv4/tcp_congestion_control"),
 		DefaultQueue: read("/proc/sys/net/core/default_qdisc"),
 		TCPReceive:   read("/proc/sys/net/ipv4/tcp_rmem"),

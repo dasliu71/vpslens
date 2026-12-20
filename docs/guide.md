@@ -16,7 +16,7 @@ To try the dashboard from another computer without publishing a port, run the fo
 ssh -N -L 127.0.0.1:18765:127.0.0.1:18765 user@server.example
 ```
 
-Browse to http://127.0.0.1:18765 on that computer. For a phone, set up a trusted HTTPS reverse proxy at the root of a dedicated domain and set PanelOrigin to the exact origin including any nonstandard port, with no trailing slash. Example value `https://panel.example.invalid`. Preserve Host, cookies and request headers. Do not cache, transform or buffer speed payloads. Do not log secrets. After setting the origin use HTTPS for sign-in. The application does not configure DNS, TLS, reverse proxies or firewall rules.
+Browse to http://127.0.0.1:18765 on that computer. For a phone, set up a trusted HTTPS reverse proxy at the root of a dedicated domain and set PanelOrigin to the exact origin including any nonstandard port, with no trailing slash. Example value `https://panel.example.invalid`. Preserve Host, cookies and request headers. Disable caching. Do not log secrets. After setting the origin use HTTPS for sign-in. The application does not configure DNS, TLS, reverse proxies or firewall rules.
 
 ## New systemd installation
 
@@ -60,7 +60,7 @@ The example below opts into a TCP check of the local dashboard. All plan values 
 - Targets maps names to TCP host:port pairs. ICMP maps names to public IP literals. Up to 12 combined. A host that cannot open a ping socket is marked unavailable. Do not run as root to suppress this indication. TCP checks establish a connection and close it without an application handshake.
 - Returns maps up to six unique names to authorized public IPv4 or IPv6 addresses. A newly configured hub checks immediately if a label has no saved trace. The hub requests a first check from an agent with no saved routes on enrollment. After that, automatic checks run daily at 21:00 UTC+8. The dashboard accepts manual runs whenever idle. Live metrics and minute checks keep their original cadence. Upgrade the hub first. UDP port 33434, up to 32 hops, Linux error queue. Up to four unanswered hops per destination get one extra attempt each. If UDP does not confirm the destination, the worker tries an independent ICMP trace using a Linux ping socket. If that fails or is unavailable, UDP evidence remains. A recent successful TCP check to the same literal IP on the hub may confirm service reachability separately. No additional privileges are required to run the panel. Asterisks indicate no reply. The offline ASN lookup cannot certify a route product, city or reverse direction. Recent results include up to 60 traces per node. The 7 and 30 day views show the final observation of each sampled day in UTC+8. Stable changes require three matching completed routes on each side of a change.
 - Plans uses node names. Mode is both, tx or rx. LimitGB uses decimal GB. ResetDay is 1–31 with month-end clamping. UTCOffsetMinutes defaults to 480. Price and Region are free text. ExpiresOn uses YYYY-MM-DD. AutoRenew advances the displayed date by calendar months only. No payment is made. Billing estimates exclude unobserved periods.
-- AlertPercent defaults to 90 for three consecutive minute samples. Events are displayed in the dashboard. Quick sends five small requests. Standard adds 5 MiB and Deep uses 30 MiB per node plus overhead. HourlyMiB defaults to 128 per process window. Restart resets this allowance. Speed test paths and network labels are supplied by the operator.
+- AlertPercent defaults to 90 for three consecutive minute samples. Events are displayed in the dashboard.
 - With two or more nodes the fleet view appears. Compare 24 hours, 7 days or 30 days. Peak hours are 20:00–23:00 UTC+8. Probe ranking needs matching current endpoints, at least 80% coverage and 30 successes. Change names if addresses change. Equal DNS names can resolve differently.
 
 ## Using the dashboard
@@ -69,13 +69,13 @@ The example below opts into a TCP check of the local dashboard. All plan values 
 
 **Routes** · Expand a row for masked hops, visible segments and recent evidence. The destination does not establish transit. AS4134 alone cannot establish a 163 segment. A question mark signals prefix evidence only. Downstream carriers and distinct 59.43 subnets are shown separately. Subnet counts cannot distinguish GIA from GT. Conflicts are flagged per hop. Repetition counts completed traces with matching visible segments. Uncertain matches cannot trigger change events. Use a new label when changing destinations.
 
-**Local test** · Stay in the foreground. One tap sends five small requests, downloads 4 MiB and uploads 1 MiB. Details offers latency-only and deep modes. Measurements include any proxies, tunnels and CDNs. Forward /api/ticket, /api/speeds, /measure and /api/measure with query, body, X-Measure and the X-Received-Bytes response header intact. The hub tries the alternate path on an initial HTML response, 404, 405 or network error. If upload fails, keep the download and retry with 512 KiB. Check access rules, proxy size limits, clocks and hourly budgets. Copy diagnostics omits hostnames, credentials and addresses. Upgrade remote agents with the hub.
+**[Network health](network-health.md)** · Run checks from the VPS. Optional public endpoints see its source address. Browser speed tests were retired in 6.4.
 
 ## Agent enrollment
 
 On the hub set PanelOrigin and add a unique agent name under Agents with an independently generated random token of at least 32 characters. On each remote host run the same executable as a nonprivileged user with a private -config file containing Name, Endpoint (the hub HTTPS origin followed by /api/report) and the matching Token. Optionally configure local probes. Keep clocks synchronized. Use a service manager to supervise the agent. The install command sets up a hub by default. Do not put tokens on the command line.
 
-Agents initiate HTTPS reports and have no default listener. Remote browser tests additionally need an agent SpeedPort on loopback, PanelOrigin equal to the hub origin, and a dedicated HTTPS proxy forwarding only /measure. Map the agent name to its HTTPS origin in the hub's SpeedOrigins. Keep separate tokens for each node. Do not expose an agent port directly.
+Agents initiate HTTPS reports and have no default listener. Keep separate tokens for each node. Do not expose an agent port directly.
 
 ## Upgrade, rollback and removal
 

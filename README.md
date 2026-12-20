@@ -8,7 +8,7 @@ Check a single server on your phone. Compare several over the same evening hours
 
 <a href="https://dasliu71.github.io/vpslens/#single"><img src="docs/en.png" width="32%" alt="Single server"></a> <a href="https://dasliu71.github.io/vpslens/#fleet"><img src="docs/en-fleet.png" width="32%" alt="Fleet"></a> <a href="https://dasliu71.github.io/vpslens/#compare"><img src="docs/en-compare.png" width="32%" alt="Peak hours"></a>
 
-[One server](https://dasliu71.github.io/vpslens/#single) · [Fleet](https://dasliu71.github.io/vpslens/#fleet) · [Peak hours](https://dasliu71.github.io/vpslens/#compare) · [Return routes](https://dasliu71.github.io/vpslens/#routes) · [Traffic forecast](https://dasliu71.github.io/vpslens/#traffic) · [Browser speed](https://dasliu71.github.io/vpslens/#speed)
+[One server](https://dasliu71.github.io/vpslens/#single) · [Fleet](https://dasliu71.github.io/vpslens/#fleet) · [Peak hours](https://dasliu71.github.io/vpslens/#compare) · [Return routes](https://dasliu71.github.io/vpslens/#routes) · [Traffic forecast](https://dasliu71.github.io/vpslens/#traffic) · [Network health](docs/network-health.md)
 
 ## Which server would you use at night?
 
@@ -26,7 +26,7 @@ For evening use, try Birch first. Switch to 30 days and Cedar stays visible but 
 
 ## From a slow connection to a renewal decision
 
-<a href="https://dasliu71.github.io/vpslens/#routes"><img src="docs/en-routes.png" width="32%" alt="ICMP retry"></a> <a href="https://dasliu71.github.io/vpslens/#traffic"><img src="docs/en-traffic.png" width="32%" alt="Usage warning"></a> <a href="https://dasliu71.github.io/vpslens/#speed"><img src="docs/en-speed.png" width="32%" alt="Speed results"></a>
+<a href="https://dasliu71.github.io/vpslens/#routes"><img src="docs/en-routes.png" width="32%" alt="ICMP retry"></a> <a href="https://dasliu71.github.io/vpslens/#traffic"><img src="docs/en-traffic.png" width="32%" alt="Usage warning"></a>
 
 | Question | Explore the demo |
 | --- | --- |
@@ -35,7 +35,7 @@ For evening use, try Birch first. Switch to 30 days and Cedar stays visible but 
 | Which VPS should I keep? | [Review costs, renewals and usage](https://dasliu71.github.io/vpslens/#fleet), then [compare matching targets](https://dasliu71.github.io/vpslens/#compare) across time windows. |
 | Why are hops missing? | [Expand the second route](https://dasliu71.github.io/vpslens/#routes) for an ICMP retry after an unconfirmed UDP trace. Masked hops and offline ASN data can suggest CN2, 163, AS4837 or CMIN2. Missing replies do not establish packet loss. Hops cannot verify commercial tiers such as GIA. |
 | Will my allowance last? | [Try three budget levels](https://dasliu71.github.io/vpslens/#traffic). Set reset day and billing direction. Calibrate the hub with a provider reading. Forecasts require a day of data and 98% coverage. Confirm billing with your provider. |
-| Which feels faster from my phone? | [Compare one batch](https://dasliu71.github.io/vpslens/#speed) by response, jitter, download and upload. Standard tests use about 5 MiB per node. Retry failed uploads separately. Browser HTTP results include any proxy or CDN on the path. |
+| Which network is steadier? | Compare the same targets across hosts. Start manual probes from the VPS. |
 
 ## Manual network health
 

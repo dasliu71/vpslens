@@ -13,6 +13,7 @@ const recent = computed(() =>
   ),
 )
 function shortPath(r: Route) {
+  if(r.Quality) return r.Quality.Transit+' → '+r.Quality.Line
   if(r.Details?.International && r.Details.Access) return (r.Details.International==='CN2 clues'?t('CN2 特征','CN2 clues'):r.Details.International)+' → '+r.Details.Access
   if (r.Segment) {
     const tail = r.Tail?.split(' ')[0]
@@ -195,6 +196,8 @@ onUnmounted(() => {
         {{ r.Reached ? tr('到达目标') : t('UDP 未确认终点', 'UDP destination unconfirmed') }} ·
         {{ t('可见跳数', 'Visible hops') }} {{ r.Visible ?? r.Hops.length }} / {{ r.Hops.length }}
       </p>
+      <p v-if="r.Quality">{{t('算法推断','Inferred')}} · {{r.Quality.Raw}}<template v-if="r.Quality.EntryTTL"> · {{t('估计入口','Estimated entry')}} #{{r.Quality.EntryTTL}} <template v-if="r.Quality.EntryAS">AS{{r.Quality.EntryAS}}</template></template>
+        <template v-if="r.Quality.Approximate"> · {{t('脱敏网段估算','Masked prefix estimate')}}</template> · <a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a></p>
       <p v-if="r.Alternate === 'icmp-reached'">
         {{
           t(

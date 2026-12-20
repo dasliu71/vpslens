@@ -6,7 +6,7 @@
 2. For your own test, connect a second node following the agent guide. On both machines set the same probe label, protocol and destination. For TCP include the same port. Use an address you control or have permission to check. Reusing a hostname does not guarantee identical DNS answers.
 3. Choose **Compare → 24 h** after a full day. Then try 7 and 30 days. Peak hours are 20:00–23:00 UTC+8, end excluded. Choose the same measurement type, check sample counts and review the overlaid chart.
 4. At one sample per minute a full seven-day evening window contains 1,260 attempts. A node needs at least 1,008 attempts and 30 successes to qualify. A timeout counts as an attempt. Missing minutes reduce coverage. The current configuration must match, so rename a probe whenever its endpoint changes. The comparison does not require exact minute pairs.
-5. Before renewing, check failures, cost, transfer allowance and a same-batch browser test. The browser sees your actual access path, including proxies. Server probes start at the VPS. Neither proves how every ISP reaches it.
+5. Compare failures, costs, transfer allowance and same-batch VPS probes to shared targets before renewing.
 
 <a id="zh"></a>
 ## 在手机上比较两台 VPS
@@ -15,4 +15,4 @@
 2. 真机按[接入指南](guide.zh-CN.md)添加第二台 Agent。两边用同一个标签、同一协议和同一个获准探测的地址，TCP 还要同端口。域名相同也可能解析到不同地址。
 3. 采满一天后，进入「对比 → 24 小时」，按需切换 7 天、30 天。晚高峰按北京时间 20:00 至 23:00 前统计。先确认样本数，再看趋势线。
 4. 一分钟一次，7 天晚高峰共 1,260 次机会。至少要有 1,008 次尝试、30 次成功才能参排。超时算尝试，缺采降低覆盖率。系统比对当前目标配置，不会逐分钟配对历史数据。换地址请更换标签。
-5. 续费前再看失败率、月费、流量和同一批次浏览器测速。服务器探测从 VPS 发出，浏览器测速包含当前代理或 CDN。不能据此推断所有家庭网络的实际体验。
+5. 续费前结合失败率、月费、流量和同批次相同目标的 VPS 探测结果。

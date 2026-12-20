@@ -72,7 +72,7 @@ func TestSecondReviewHistoryUsesObservationVerdict(t *testing.T) {
 		if rows[0].Source != "history" || rows[0].Trace == nil || rows[0].Trace.At != at || rows[0].Trace.RouteKey != "" || run.Stats.Configured != 1 {
 			t.Fatal(rows, run)
 		}
-		if !reached && (rows[0].Status != "unconfirmed" || run.State != "failed" || run.Stats.Failed != 1 || run.Stats.Unconfirmed != 1) {
+		if !reached && (rows[0].Status != "unconfirmed" || run.State != "partial" || run.Stats.Failed != 0 || run.Stats.Unconfirmed != 1) {
 			t.Fatal(rows, run)
 		}
 		if reached && (rows[0].Status != "reached" || run.State != "complete" || run.Stats.Failed != 0) {

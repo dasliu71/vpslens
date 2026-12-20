@@ -78,6 +78,7 @@ type Hop struct {
 	MS       *float64
 }
 type Trace struct {
+	Quality *QualityLabel `json:",omitempty"`
 	// Only the selected method owns Hops. Never splice two routes.
 	Alternate        string               `json:",omitempty"`
 	Details          *RouteEvidence       `json:",omitempty"`
@@ -705,6 +706,7 @@ func (s *server) saveTrace(id string, t Trace) error {
 	if id == s.cfg.Name && s.cfg.Returns[t.Label] != "" && s.admin != "" {
 		t.RouteKey = routeFingerprint(s.admin, s.cfg.Returns[t.Label])
 	}
+	t.Quality = qualityLabel(t.Hops)
 	ev := routeEvidence(t, s.cfg.EntranceRecords)
 	t.Details = &ev
 	t.EvidenceSnapshot = routeEvidenceSnapshot
@@ -807,6 +809,9 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		t.RouteKey = ""
+		if t.Quality == nil {
+			t.Quality = qualityLabel(t.Hops)
+		}
 		t.interpretStoredRoute(s.cfg.EntranceRecords, time.Now().Unix())
 		if history != "" {
 			t.Hops = nil

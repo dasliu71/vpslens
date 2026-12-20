@@ -164,7 +164,7 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 	existing.Results = nil
 	for _, m := range rows {
 		t, ok := approved[m.ID]
-		if !ok || len(m.Attempts) > healthAttempts {
+		if !ok || m.Planned != 0 || len(m.Attempts) > healthAttempts {
 			w.WriteHeader(400)
 			return
 		}
@@ -618,7 +618,7 @@ func (s *server) persistHealthCheckpoint(w http.ResponseWriter, node string, job
 		w.WriteHeader(409)
 		return
 	}
-	if len(row.Attempts) == 0 || len(row.Attempts) > healthAttempts {
+	if row.Planned != 0 || len(row.Attempts) == 0 || len(row.Attempts) > healthAttempts {
 		w.WriteHeader(400)
 		return
 	}

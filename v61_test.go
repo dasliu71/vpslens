@@ -104,23 +104,6 @@ func TestTransitEvidence(t *testing.T) {
 	}
 }
 
-func TestMeterChunked(t *testing.T) {
-	var m meter
-	for _, tc := range []struct {
-		size, body string
-		want       int
-	}{{"3", "abc", 204}, {"3", "ab", 400}, {"3", "abcd", 400}, {"2097153", "", 400}, {"0", "abc", 400}, {"", "abc", 400}} {
-		r := httptest.NewRequest("POST", "http://localhost/measure?bytes=0&upload="+tc.size, strings.NewReader(tc.body))
-		r.ContentLength = -1
-		r.Header.Set("X-Measure", ticket("k", "node", time.Now().Unix()+60))
-		w := httptest.NewRecorder()
-		m.serve(w, r, "k", Config{Name: "node"})
-		if w.Code != tc.want || tc.want == 204 && w.Header().Get("X-Received-Bytes") != tc.size {
-			t.Fatal(tc, w.Code)
-		}
-	}
-}
-
 func TestBackboneAndLastNetwork(t *testing.T) {
 	x := Trace{Reached: true, Family: "IPv4", Hops: []Hop{
 		{AS: 4134, Address: "1.48.0.0/24"}, {Address: "59.43.1.0/24"}, {Address: "59.43.1.0/24"}, {Address: "59.43.2.0/24"}, {AS: 9808, Address: "1.1.1.0/24"},

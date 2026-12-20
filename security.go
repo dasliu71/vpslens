@@ -195,22 +195,14 @@ func (s *server) gate(next http.Handler) http.Handler {
 			return
 		}
 		connect := "'self'"
-		for _, origin := range s.cfg.SpeedOrigins {
-			connect += " " + origin
-		}
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src "+connect+"; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
 		w.Header().Set("Cache-Control", "private, no-store, no-transform")
 		path := r.URL.Path
-		if path == "/measure" || path == "/api/measure" {
-			if !s.ctx.diagnostic.TryRLock() {
-				w.WriteHeader(409)
-				return
-			}
-			defer s.ctx.diagnostic.RUnlock()
-			s.meter.serve(w, r, s.admin, s.cfg)
+		if path == "/measure" || path == "/api/measure" || path == "/api/speeds" || path == "/api/ticket" {
+			http.NotFound(w, r)
 			return
 		}
 		if path != "/api/report" && path != "/api/health-agent" {

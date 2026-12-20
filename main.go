@@ -29,7 +29,7 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-const version = "6.3.0"
+const version = "6.4.0"
 
 type Config struct {
 	EnableHealthAgent bool
@@ -127,7 +127,7 @@ type Node struct {
 	Unavailable              []string
 	Info                     HostInfo
 	Tracing                  bool
-	CanSpeed, CanTrace       bool
+	CanTrace                 bool
 	Price, Region            string
 }
 type server struct {
@@ -244,7 +244,6 @@ func (s *server) list(now int64) []Node {
 	out := []Node{}
 	for _, n := range s.nodes {
 		n.Online = n.At != 0 && now-n.At <= 20
-		n.CanSpeed = n.Name == s.cfg.Name || s.cfg.SpeedOrigins[n.Name] != ""
 		n.CanTrace = n.Info.TraceCount > 0
 		n.Tracing = n.Name == s.cfg.Name && (s.ctx.running.Load() || len(s.ctx.out) > 0)
 		n.Price = s.cfg.Plans[n.Name].Price
@@ -335,9 +334,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/health-agent", s.healthAgentAPI)
 	mux.HandleFunc("POST /api/login", s.account)
 	mux.HandleFunc("POST /api/logout", s.account)
-	mux.HandleFunc("POST /api/ticket", s.sessionTicket)
-	mux.HandleFunc("GET /api/speeds", s.speedAPI)
-	mux.HandleFunc("POST /api/speeds", s.speedAPI)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/compare", s.compareAPI)
 	mux.HandleFunc("GET /api/routes", s.routeAPI)
@@ -403,11 +399,6 @@ func run(ctx context.Context, c Config, path string, port int) error {
 	}
 	if c.Endpoint != "" {
 		c.worker = newWorker()
-		stop, e := agentMeter(ctx, c)
-		if e != nil {
-			return e
-		}
-		defer stop()
 		agentCtx, cancel := context.WithCancel(ctx)
 		agentDone := make(chan struct{})
 		go func() { defer close(agentDone); agentHealthLoop(agentCtx, c, c.worker) }()

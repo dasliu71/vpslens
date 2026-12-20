@@ -2,10 +2,9 @@
 import { tr, language, changeLanguage, eventText } from './language'
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import Spark from './Spark.vue'
-import { demo, api, stamp, val, pathNames, type Device, type Speed } from './client'
+import { demo, api, stamp, val, type Device } from './client'
 import Routes from './Routes.vue'
 import Health from './Health.vue'
-import SpeedPanel from './SpeedPanel.vue'
 import Compare from './Compare.vue'
 import Guide from './DemoHome.vue'
 import Fleet from './Fleet.vue'
@@ -18,8 +17,7 @@ const initializing = ref(true),
   authError = ref(''),
   signing = ref(false)
 const page = ref('single'),
-  events = ref<Incident[]>([]),
-  speeds = ref<Speed[]>([])
+  events = ref<Incident[]>([])
 const active = computed(() =>
   events.value.filter((e) => !e.Stop && (page.value !== 'single' || e.Node === name.value)),
 )
@@ -31,7 +29,6 @@ function lock() {
   name.value = ''
   overview.value = undefined
   events.value = []
-  speeds.value = []
   page.value = 'single'
   secret.value = ''
 }
@@ -60,10 +57,9 @@ async function logout() {
 async function refreshExtra() {
   if (locked.value || document.hidden || !name.value) return
   const id=name.value
- const [a,b,h]=await Promise.allSettled([api<Incident[]>('/api/events'),api<Speed[]>('/api/speeds'),demo?Promise.resolve(undefined):api<NonNullable<typeof healthSummary.value>>('/api/health?summary=1&node='+encodeURIComponent(id))])
+ const [a,h]=await Promise.allSettled([api<Incident[]>('/api/events'),demo?Promise.resolve(undefined):api<NonNullable<typeof healthSummary.value>>('/api/health?summary=1&node='+encodeURIComponent(id))])
   if (!locked.value) {
     if (a.status === 'fulfilled') events.value = a.value
-    if (b.status === 'fulfilled') speeds.value = b.value
     if(id===name.value) healthSummary.value=h.status==='fulfilled'?h.value:undefined
   }
 }
@@ -75,13 +71,13 @@ function choose(id: string) {
   window.scrollTo(0, 0)
 }
 const healthScroll = ref(0)
-const healthSummary=ref<{State:string;Started:number;Ended:number;Configured:number;Done:number;Failed:number}>()
+const healthSummary=ref<{State:string;Started:number;Ended:number;Configured:number;Done:number;Failed:number;Unconfirmed:number;Unexecuted:number}>()
 function openHealth() { healthScroll.value=window.scrollY; goto('health') }
 function backHealth() { goto('single'); requestAnimationFrame(()=>window.scrollTo(0,healthScroll.value)) }
 const level = ref(0)
 function scene() {
   const hash = location.hash.slice(1)
-  page.value = ['single', 'fleet', 'compare', 'speed', 'routes', 'traffic', 'health'].includes(hash)
+  page.value = ['single', 'fleet', 'compare', 'routes', 'traffic', 'health'].includes(hash)
     ? hash
     : 'guide'
   level.value = 0
@@ -97,13 +93,12 @@ function goto(p: string) {
   window.scrollTo(0, 0)
   void refreshExtra()
 }
-const navItems = { fleet: tr('总览'), speed: tr('测速'), compare: tr('对比'), settings: tr('设置') }
+const navItems = { fleet: tr('总览'), compare: tr('对比'), settings: tr('设置') }
 const decor: Record<string, string> = {
   settings: tr('显示设置'),
   usage: tr('流量详情'),
   info: tr('服务器信息'),
   events: tr('事件记录'),
-  speed: tr('本地测速'),
 }
 
 type Mini = {
@@ -581,11 +576,7 @@ const detail = computed(() => hist.value?.Probe)
       :count="3"
     />
     <Fleet v-else-if="page === 'fleet'" :nodes="nodes" @choose="choose" />
-    <Compare v-else-if="page === 'compare'" :nodes="nodes" :speeds="speeds" />
-    <section v-else-if="page === 'speed'">
-      <h2>{{ tr('本地测速') }}</h2>
-      <SpeedPanel :nodes="nodes" :node="name" :speeds="speeds" all @refresh="refreshExtra" />
-    </section>
+    <Compare v-else-if="page === 'compare'" :nodes="nodes" />
     <template v-else>
       <button v-if="nodes.length > 1 && page !== 'traffic'" class="back link" @click="goto('fleet')">
         {{ tr('‹ 全部服务器') }}
@@ -781,7 +772,6 @@ const detail = computed(() => hist.value?.Probe)
             tr('橙色标记表示该时段有探测失败')
           }}</small>
         </section>
-        <section class="card"><button class="link" @click="openHealth">{{ t('网络体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button><small v-if="healthSummary?.State" role="status">{{ healthSummary.State==='running'?t('正在检测','Running')+' '+healthSummary.Done+'/'+healthSummary.Configured:stamp(healthSummary.Ended||healthSummary.Started)+' · '+t('未成功','Not passed')+' '+healthSummary.Failed }}</small></section>
         <Routes
           v-if="name"
           :name="name"
@@ -789,18 +779,10 @@ const detail = computed(() => hist.value?.Probe)
           :running="!!current?.Tracing"
           :count="current?.Info.TraceCount ?? 0"
         />
-        <SpeedPanel
-          v-if="name"
-          :key="name"
-          compact
-          :nodes="nodes"
-          :node="name"
-          :speeds="speeds"
-          :all="false"
-          @refresh="refreshExtra"
-          @more="open('speed')"
-        /></div
-    ></template>
+        <section class="card"><button class="link" @click="openHealth">{{ t('网络质量体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button>
+        <p v-if="healthSummary?.State" role="status">{{ healthSummary.State==='running'?t('正在检测','Running')+' '+healthSummary.Done+'/'+healthSummary.Configured:stamp(healthSummary.Ended||healthSummary.Started) }}
+        <template v-if="healthSummary.State!=='running'"> · {{t('失败','Failed')}} {{healthSummary.Failed}} · {{t('终点未确认','Unconfirmed')}} {{healthSummary.Unconfirmed}} · {{t('未测','Not run')}} {{healthSummary.Unexecuted}}</template></p></section></div>
+    </template>
     <div class="bottom" v-if="nodes.length > 1 && page !== 'guide'">
       <button
         v-for="(v, k) in navItems"
@@ -826,14 +808,6 @@ const detail = computed(() => hist.value?.Probe)
         <h2>{{ decor[mode] || title + tr('趋势') }}</h2>
         <button @click="dialog?.close()">{{ tr('完成') }}</button>
       </div>
-      <SpeedPanel
-        v-if="!demo && mode === 'speed'"
-        :nodes="nodes"
-        :node="name"
-        :speeds="speeds"
-        :all="false"
-        @refresh="refreshExtra"
-      />
       <div v-if="mode === 'events'">
         <p v-if="!events.length">{{ tr('暂无异常事件') }}</p>
         <div v-for="e in events" :key="e.Node + e.Label + e.Start" class="record">
