@@ -80,7 +80,8 @@ type v65PublicHop struct {
 	RTTMS *float64 `json:",omitempty"`
 }
 type v65PublicRoute struct {
-	Access, Backbone                      string `json:",omitempty"`
+	Quality                               *QualityLabel `json:",omitempty"`
+	Access, Backbone                      string        `json:",omitempty"`
 	EntranceVerified, ConflictingEvidence bool
 	Hops                                  []v65PublicHop `json:",omitempty"`
 	Province, Carrier, Protocol, Status   string
@@ -158,6 +159,14 @@ func v65SafeRoute(row v65RouteResult) (v65Evidence, error) {
 	if row.Trace != nil {
 		clean.Reached = row.Trace.Reached && (row.Status == "reached" || row.Status == "endpoint-only")
 		clean.Visible = min(64, max(0, row.Trace.Visible))
+		// Use the same original per-trace heuristic as the daily route view.
+		// The probe computes it before masking, when the geo lookup is most
+		// precise. Endpoint-only evidence cannot establish a route.
+		if q := row.Trace.Quality; q != nil && row.Status != "endpoint-only" && clean.Visible > 0 {
+			label := *q
+			clean.Quality = &label
+		}
+
 		cleanHopLabel := func(v string) string {
 			for _, as := range []uint32{4134, 4809, 23764, 9929, 10099, 4837, 58453, 58807, 9808} {
 				if v == routeNetwork(as) {

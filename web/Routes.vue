@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t } from './measure'
+import { routeQualityText } from './route-quality'
 import { tr, language, changeLanguage, eventText } from './language'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { demo, api, stamp, val, type Route } from './client'
@@ -13,7 +14,7 @@ const recent = computed(() =>
   ),
 )
 function shortPath(r: Route) {
-  if(r.Quality) return r.Quality.Transit+' → '+(r.Quality.Raw || r.Quality.Line)
+  if(r.Quality) return routeQualityText(r.Quality)
   if(r.Details?.International && r.Details.Access) return (r.Details.International==='CN2 clues'?t('CN2 特征','CN2 clues'):r.Details.International)+' → '+r.Details.Access
   if (r.Segment) {
     const tail = r.Tail?.split(' ')[0]
@@ -149,7 +150,7 @@ onUnmounted(() => {
 </script>
 <template>
   <section class="routes">
-    <div class="row">
+    <div class="row dashboard-card-head">
       <h2>
         <svg
           width="18"
@@ -164,7 +165,7 @@ onUnmounted(() => {
           <path d="M8 6h10a3 3 0 0 1 0 6H6a3 3 0 0 0 0 6h10" /></svg
         >{{ tr('回程线路') }}
       </h2>
-      <button class="link" v-if="enabled" :disabled="wait || running" @click="start">
+      <button class="link dashboard-card-action" v-if="enabled" :disabled="wait || running" @click="start">
         {{ wait || running ? tr('检测中') : tr('重新检测') }}</button><small v-else-if="!demo">{{
         tr('未启用')
       }}</small>

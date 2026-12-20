@@ -165,7 +165,7 @@ export function sample(path: string) {
       return {Ready:false,Run:run,...(query.has('report') ? {Evidence:[
         {Stage:1,Slot:'local',Local:{MTU:1500,Congestion:'bbr'}},
         {Stage:2,Slot:'JX/telecom',Latency:{Province:'JX',Carrier:'telecom',Stats:{Median:151,P95:165,Valid:20,Attempts:20}}},
-        {Stage:3,Slot:'JX/telecom/tcp',Route:{Province:'JX',Carrier:'telecom',Protocol:'tcp',Status:'unconfirmed',Visible:3}},
+        {Stage:3,Slot:'JX/telecom/tcp',Route:{Province:'JX',Carrier:'telecom',Protocol:'tcp',Status:'unconfirmed',Visible:3,Quality:{Transit:'AS4134',Raw:'CN2GIA',Line:'CN2GIA',EntryTTL:2,EntryAS:4809,Approximate:false}}},
       ]}: {})}
     }
     case '/api/events':
