@@ -58,7 +58,13 @@ function resultText(r:Result){
 }
 function heat(r:Result|undefined){return !r?'empty':!eligible(r)||r.Median==null?'bad':r.Median>=200?'warm':r.Median>=150?'mid':'good'}
 
-let tick=0, mounted=false, seq=0
+let tick=0, mounted=false, seq=0, loading=0, lastRead=0
+function refreshVisible(){
+ if (!document.hidden && !loading && !waiting.value) void reload()
+}
+function poll(){
+ if (running.value || runs.value.some(r=>r.State==='storage-pending') || Date.now()-lastRead>=60000) refreshVisible()
+}
 function mock() {
  catalog.value={ Regions:regions,Carriers:carriers,Targets:[] }
  const results:Result[]=regions.flatMap((province,i)=>carriers.map((carrier,j)=>{
@@ -71,6 +77,7 @@ function mock() {
 async function reload(loadCatalog=false) {
  if (demo) {mock();return}
  const v=++seq, u=endpoint.value
+ loading=v
  try {
   const next=await api<Run[]>(u)
   if(v!==seq || u!==endpoint.value)return
@@ -79,7 +86,7 @@ async function reload(loadCatalog=false) {
    const c=await api<Catalog>(u+'&catalog=1')
    if(u===endpoint.value){catalog.value=c;if(c.Remote&&mode.value==='common')mode.value='national'}
   }
- } catch {if(v===seq)error.value=t('当前节点体检不可用','Health checks unavailable for this node')}
+ } catch {if(v===seq)error.value=t('当前节点体检不可用','Health checks unavailable for this node')} finally {if(loading===v){loading=0;lastRead=Date.now()}}
 }
 async function submit(action:string) {
  if (demo || waiting.value) return
@@ -145,8 +152,8 @@ watch([()=>props.node,()=>report.value?.ID],()=>{detailID.value='';deleteKey.val
 watch(peer,async(n)=>{previous.value='';peerRuns.value=[];if(!n||demo)return;try{const rs=await api<Run[]>('/api/health?node='+encodeURIComponent(n));if(peer.value===n)peerRuns.value=rs}catch{}})
 watch(()=>props.node,()=>{runs.value=[];selected.value='';previous.value='';catalog.value=undefined;detailID.value='';ids.value=[];expanded.value=[];batchNodes.value=[];failedBatch.value=[];peer.value='';peerRuns.value=[];queries.value=false;bandwidth.value=[];acceptBandwidth.value=false;routes.value='reference';error.value='';if(mounted)void reload(true)})
 watch([mode,protocol,family,()=>props.node],()=>{consent.value=false;if(routes.value==='matrix'&&!directory.value)routes.value='reference';ids.value=[];routeIDs.value=[];batchNodes.value=[]})
-onMounted(()=>{mounted=true;void reload(true);if(!demo)tick=window.setInterval(()=>{if(!document.hidden)void reload()},2500)})
-onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
+onMounted(()=>{mounted=true;void reload(true);if(!demo){tick=window.setInterval(poll,2500);document.addEventListener('visibilitychange',refreshVisible)}})
+onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick);document.removeEventListener("visibilitychange",refreshVisible)})
 
 const formats=['PNG','HTML','TXT'] as const
 function share(format:typeof formats[number]){

@@ -119,7 +119,8 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         assert json.loads(snapshot)["Results"][0]["Median"]==3
         page.get_by_role("button",name="删除报告").click()
         for _ in range(2):
-            page.wait_for_event("response",predicate=lambda r:r.url.endswith("/api/health?node="+peers[0]) and r.request.method=="GET",timeout=7000)
+            with page.expect_response(lambda r:r.url.endswith("/api/health?node="+peers[0]) and r.request.method=="GET",timeout=7000):
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         assert preview.input_value()==snapshot
         assert page.get_by_role("button",name="确认删除").is_visible()
         assert page.get_by_role("button",name="关闭详情").is_visible()
