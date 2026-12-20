@@ -19,7 +19,7 @@ for p in paths:
         if hashlib.sha256(blob).hexdigest()!='5fea93ada6d5aba3820570df8198bc67c51ea3004eed0dd16dd1aef2b0718023':
             fail.append(p)
         continue
-    if p in ['docs/'+lang+suffix+'.png' for lang in ['en','zh'] for suffix in ['','-dark','-history','-compare','-fleet']]:
+    if p in ['docs/'+lang+suffix+'.png' for lang in ['en','zh'] for suffix in ['','-dark','-history','-compare','-fleet','-speed','-routes','-traffic']]:
         if not blob.startswith(b'\x89PNG') or any(x in blob for x in (b'eXIf',b'tEXt',b'iTXt')):fail.append(p)
         continue
     try: text=blob.decode()

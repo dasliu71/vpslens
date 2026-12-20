@@ -192,51 +192,61 @@ async function run(onlyUpload = false) {
     </div>
   </section>
   <div v-else class="speedpanel">
-    <fieldset :disabled="running">
-      <label v-if="all" class="row"
-        >{{ tr('测速节点')
-        }}<select v-model="scope">
-          <option value="">{{ tr('全部可测节点 · 依次测') }}</option>
-          <option v-for="n in available" :key="n.Name">{{ n.Name }}</option>
-        </select></label
-      >
-      <label class="row"
-        >{{ tr('当前网络')
-        }}<select v-model="network">
-          <option
-            v-for="n in [t('当前网络', 'Current'), 'Wi-Fi', '5G', '4G', tr('有线'), tr('其他')]"
-            :key="n"
-          >
-            {{ n }}
-          </option>
-        </select></label
-      >
-      <label class="row"
-        >{{ tr('访问路径')
-        }}<select v-model="path">
-          <option v-for="(v, k) in pathNames" :value="k" :key="k">{{ v }}</option>
-        </select></label
-      >
-      <nav class="tabs three">
-        <button v-for="(v, k) in modeNames" :key="k" :class="{ chosen: mode === k }" @click="mode = k">
-          {{ v }}
-        </button>
-      </nav>
-    </fieldset>
-    <p v-if="!plan.length">{{ tr('没有可测速的在线节点。远端需先配置独立的 HTTPS 测速入口。') }}</p>
-    <p v-else>
+    <p v-if="demo">
       {{
-        mib
-          ? tr('本轮最多传输 ') + mib + tr(' MiB 测试数据，另计网络开销。')
-          : tr('仅发送少量请求，不跑带宽。')
-      }}{{ tr('测量浏览器到测速入口的实际 HTTP 体验，CDN、隧道和代理会影响结果。') }}
+        t(
+          '同一批次的三台模拟结果。请在自托管面板发起真实测速，代理和 CDN 会影响读数。',
+          'Simulated results from one batch. Run a real test on your own dashboard. Proxies and CDNs affect results.',
+        )
+      }}
     </p>
-    <button v-if="!running" class="primary" :disabled="!plan.length" @click="run()">
-      {{ armed ? tr('确认使用流量并开始') : tr('开始检测') }}
-    </button>
-    <button v-else class="primary" @click="cancel">{{ tr('停止检测') }}</button>
-    <p role="status">{{ status }}</p>
-    <p v-if="problem" class="bad">{{ problem }}</p>
+    <template v-else>
+      <fieldset :disabled="running">
+        <label v-if="all" class="row"
+          >{{ tr('测速节点')
+          }}<select v-model="scope">
+            <option value="">{{ tr('全部可测节点 · 依次测') }}</option>
+            <option v-for="n in available" :key="n.Name">{{ n.Name }}</option>
+          </select></label
+        >
+        <label class="row"
+          >{{ tr('当前网络')
+          }}<select v-model="network">
+            <option
+              v-for="n in [t('当前网络', 'Current'), 'Wi-Fi', '5G', '4G', tr('有线'), tr('其他')]"
+              :key="n"
+            >
+              {{ n }}
+            </option>
+          </select></label
+        >
+        <label class="row"
+          >{{ tr('访问路径')
+          }}<select v-model="path">
+            <option v-for="(v, k) in pathNames" :value="k" :key="k">{{ v }}</option>
+          </select></label
+        >
+        <nav class="tabs three">
+          <button v-for="(v, k) in modeNames" :key="k" :class="{ chosen: mode === k }" @click="mode = k">
+            {{ v }}
+          </button>
+        </nav>
+      </fieldset>
+      <p v-if="!plan.length">{{ tr('没有可测速的在线节点。远端需先配置独立的 HTTPS 测速入口。') }}</p>
+      <p v-else>
+        {{
+          mib
+            ? tr('本轮最多传输 ') + mib + tr(' MiB 测试数据，另计网络开销。')
+            : tr('仅发送少量请求，不跑带宽。')
+        }}{{ tr('测量浏览器到测速入口的实际 HTTP 体验，CDN、隧道和代理会影响结果。') }}
+      </p>
+      <button v-if="!running" class="primary" :disabled="!plan.length" @click="run()">
+        {{ armed ? tr('确认使用流量并开始') : tr('开始检测') }}
+      </button>
+      <button v-else class="primary" @click="cancel">{{ tr('停止检测') }}</button>
+      <p role="status">{{ status }}</p>
+      <p v-if="problem" class="bad">{{ problem }}</p>
+    </template>
     <div v-for="s in history" :key="s.Node + s.Batch" class="record">
       <div class="row">
         <b>{{ s.Node }}</b><small>{{ stamp(s.At) }}</small>

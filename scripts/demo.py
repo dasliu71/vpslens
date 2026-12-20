@@ -3,7 +3,8 @@ from pathlib import Path
 from base64 import b64encode
 import re
 root=Path('web/demo-dist')
-html=(root/'index.html').read_text()
+html=(root/'index.html').read_text().replace('<title>VPSLens</title>', '''<title>VPSLens · Interactive demo · 交互演示</title>
+    <meta name="description" content="Explore server health, peak-hour comparisons, return routes, traffic forecasts and browser speed results with three simulated VPSs.">''')
 icon='data:image/svg+xml;base64,'+b64encode((root/'icon.svg').read_bytes()).decode()
 html=re.sub('<link rel="manifest"[^>]+>','',html)
 html=re.sub(r'<script type="module"[^>]+></script>','',html)

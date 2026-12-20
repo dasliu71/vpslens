@@ -1,12 +1,16 @@
 # <img src="web/public/icon.svg" width="36" alt=""> VPSLens
 
-**Which VPS would you renew? Compare several servers against the same destination at peak hours.**
+**Lightweight, self-hosted monitoring for VPS owners.**
 
-See median latency, P95 and failed checks side by side on your phone. Inspect routes, browser speed tests and monthly prices. Start with one Linux binary and a local SQLite database. Add agents when you have more servers.
+Check a single server on your phone. Compare several over the same evening hours. Use latency history, transfer budgets and monthly costs to decide which to renew.
 
-[**Try the three-server demo**](https://dasliu71.github.io/vpslens/) · [Discussions](https://github.com/dasliu71/vpslens/discussions) · [简体中文](README.zh-CN.md) · [Install and configure](docs/guide.md) · [Privacy](docs/privacy.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+[**Live demo**](https://dasliu71.github.io/vpslens/) · [Discussions](https://github.com/dasliu71/vpslens/discussions) · [简体中文](README.zh-CN.md) · [Install and configure](docs/guide.md) · [Privacy](docs/privacy.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-<img src="docs/en-compare.png" alt="Seven days of peak-hour latency across three VPSs" width="32%"> <img src="docs/en-fleet.png" alt="Three demo servers" width="32%"> <img src="docs/en.png" alt="Host details and 24-hour network history" width="32%">
+<a href="https://dasliu71.github.io/vpslens/#single"><img src="docs/en.png" width="32%" alt="Single server"></a> <a href="https://dasliu71.github.io/vpslens/#fleet"><img src="docs/en-fleet.png" width="32%" alt="Fleet"></a> <a href="https://dasliu71.github.io/vpslens/#compare"><img src="docs/en-compare.png" width="32%" alt="Peak hours"></a>
+
+[One server](https://dasliu71.github.io/vpslens/#single) · [Fleet](https://dasliu71.github.io/vpslens/#fleet) · [Peak hours](https://dasliu71.github.io/vpslens/#compare) · [Return routes](https://dasliu71.github.io/vpslens/#routes) · [Traffic forecast](https://dasliu71.github.io/vpslens/#traffic) · [Browser speed](https://dasliu71.github.io/vpslens/#speed)
+
+## Which server would you use at night?
 
 **Try a renewal decision** · [Comparison](docs/en-compare.png) · [Linux downloads](https://github.com/dasliu71/vpslens/releases/latest) · [Pair two nodes](docs/compare.md)
 
@@ -18,18 +22,40 @@ See median latency, P95 and failed checks side by side on your phone. Inspect ro
 
 For evening use, try Birch first. Switch to 30 days and Cedar stays visible but unranked with only 18 days of coverage. All values are simulated for the walkthrough. No provider is represented.
 
-## What can I learn?
+[Turn off peak hours](https://dasliu71.github.io/vpslens/#compare) to see Aurora and Birch trade places. Peak hours run from 20:00 to 23:00 UTC+8. Ranking requires a matching target, at least 80% coverage and 30 valid samples. P95 uses successful minute samples. Failures are counted separately.
 
-- **Is my VPS busy or is the network slow?** See CPU, RAM, disk and transfer rates every five seconds. Add your own TCP or ICMP destinations for one-minute checks. The 24-hour view separates timeouts from missing data.
-- **Is that spike unusual?** Compare the latest reading with 7-day and 30-day P95 calculated from successful minute samples. Check failures separately. Expand a server-side route to see masked hops and offline ASN attribution.
-- **Will I run out of traffic?** Choose reset day and billing direction. On the hub, enter the current provider total once to include usage before installation. Live interface deltas update the estimate every five seconds. Forecasts wait for at least a day of history and 98% coverage.
-- **Which server works best from here?** Tap Start test for a 5 MiB browser test. Retain partial results and retry a failed upload separately. Compare matching probes and test batches across nodes. HTTP results include any proxy or CDN in your path.
+## From a slow connection to a renewal decision
 
-No account signup, analytics or remote shell. SQLite, web assets and ASN data are embedded. Network probes are off until configured. A hub outage takes its dashboard offline.
+<a href="https://dasliu71.github.io/vpslens/#routes"><img src="docs/en-routes.png" width="32%" alt="ICMP retry"></a> <a href="https://dasliu71.github.io/vpslens/#traffic"><img src="docs/en-traffic.png" width="32%" alt="Usage warning"></a> <a href="https://dasliu71.github.io/vpslens/#speed"><img src="docs/en-speed.png" width="32%" alt="Speed results"></a>
 
-## Try it before installing
+| Question | Explore the demo |
+| --- | --- |
+| CPU or network? | [One server](https://dasliu71.github.io/vpslens/#single) shows CPU, RAM, disk and transfer rates every five seconds. Configure TCP or ICMP targets for minute checks. |
+| How long was the spike? | [Tap a target](https://dasliu71.github.io/vpslens/#single) to see [24 hours](docs/en-history.png) and compare 7- and 30-day P95. Minute data lasts 90 days, hourly data two years and daily summaries indefinitely. |
+| Which VPS should I keep? | [Review costs, renewals and usage](https://dasliu71.github.io/vpslens/#fleet), then [compare matching targets](https://dasliu71.github.io/vpslens/#compare) across time windows. |
+| Why are hops missing? | [Expand the second route](https://dasliu71.github.io/vpslens/#routes) for an ICMP retry after an unconfirmed UDP trace. Masked hops and offline ASN data can suggest CN2, 163, AS4837 or CMIN2. Missing replies do not establish packet loss. Hops cannot verify commercial tiers such as GIA. |
+| Will my allowance last? | [Try three budget levels](https://dasliu71.github.io/vpslens/#traffic). Set reset day and billing direction. Calibrate the hub with a provider reading. Forecasts require a day of data and 98% coverage. Confirm billing with your provider. |
+| Which feels faster from my phone? | [Compare one batch](https://dasliu71.github.io/vpslens/#speed) by response, jitter, download and upload. Standard tests use about 5 MiB per node. Retry failed uploads separately. Browser HTTP results include any proxy or CDN on the path. |
 
-[Open the live demo](https://dasliu71.github.io/vpslens/) without signing in. Toggle peak hours to see the ranking change, then select 30 days to see why one server is unranked. All demo data is simulated in your browser.
+## Hosting and privacy
+
+- Mobile layout with [dark mode](docs/en-dark.png). One Go binary embeds Vue and SQLite. No Docker required. Add agents only for additional hosts.
+- No signup, telemetry or remote shell. Listens on loopback by default. You choose external targets. A hub outage takes the dashboard offline.
+- The demo uses simulated data and never connects to your servers or runs real speed tests.
+
+## Choosing a monitoring tool
+
+Based on the linked project descriptions. These starting points overlap.
+
+| Project | Start here for |
+| --- | --- |
+| [VPSLens](https://dasliu71.github.io/vpslens/#compare) | Comparing peak hours, routes and traffic budgets |
+| [Nezha](https://github.com/nezhahq/nezha) | Server and website checks, alerts, scheduled jobs and web terminal |
+| [Komari](https://github.com/komari-monitor/komari) | Agent-based server metrics in a web dashboard |
+| [Beszel](https://github.com/henrygd/beszel) | Host and Docker statistics, history and alerts |
+| [Uptime Kuma](https://github.com/louislam/uptime-kuma) | HTTP, TCP and DNS uptime checks and multiple status pages |
+
+### Offline demo
 
 To run the three-node demo offline, use `make ui demo` from this source tree and open `out/VPSLens-demo.html`. The v6.2.0 release includes the earlier single-node demo. Look for **VPSLens-demo.html** in [Releases](https://github.com/dasliu71/vpslens/releases). Open it locally to explore the dashboard without any server connection.
 
@@ -52,7 +78,7 @@ Use a published archive for x86-64 (amd64) or AArch64 (arm64) and its SHA256SUMS
 
 Open **http://127.0.0.1:18765** on that machine. Read the generated `vpslens.db.key` in a private terminal. For a remote VPS use the [SSH tunnel instructions](docs/guide.md#remote-access). Do not publish the key. Press Ctrl+C to stop.
 
-For a first systemd installation on a compatible Linux host, stop the trial and run `sudo ./vpslens install`. The service has its own database and key. See the [operating guide](docs/guide.md) for the exact paths, upgrades and rollback.
+For a first systemd installation on a compatible Linux host, stop the trial and run `sudo ./vpslens install`. The service has its own database and key. See the [operating guide](docs/guide.md) for the exact paths, upgrades, rollback and removal.
 
 ## Build from source
 

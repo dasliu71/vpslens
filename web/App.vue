@@ -6,7 +6,9 @@ import { demo, api, stamp, val, pathNames, type Device, type Speed } from './cli
 import Routes from './Routes.vue'
 import SpeedPanel from './SpeedPanel.vue'
 import Compare from './Compare.vue'
+import Guide from './DemoHome.vue'
 import Fleet from './Fleet.vue'
+const DemoHome = __DEMO__ ? Guide : undefined
 type Incident = { Node: string; Label: string; Start: number; Stop: number }
 const initializing = ref(true),
   locked = ref(false),
@@ -62,12 +64,27 @@ async function refreshExtra() {
   }
 }
 function choose(id: string) {
+  if (demo && location.hash !== '#single') location.hash = 'single'
   if (name.value === id) void home()
   name.value = id
   page.value = 'single'
   window.scrollTo(0, 0)
 }
+const level = ref(0)
+function scene() {
+  const hash = location.hash.slice(1)
+  page.value = ['single', 'fleet', 'compare', 'speed', 'routes', 'traffic'].includes(hash)
+    ? hash
+    : 'guide'
+  level.value = 0
+  dialog.value?.close()
+  window.scrollTo(0, 0)
+}
 function goto(p: string) {
+  if (demo && location.hash !== '#' + p) {
+    location.hash = p
+    return
+  }
   page.value = p
   window.scrollTo(0, 0)
   void refreshExtra()
@@ -176,7 +193,8 @@ async function live() {
     disconnected.value = false
     if (!current.value) {
       name.value = nodes.value[0]?.Name ?? ''
-      page.value = demo ? 'compare' : nodes.value.length > 1 ? 'fleet' : 'single'
+      if (demo) scene()
+      else page.value = nodes.value.length > 1 ? 'fleet' : 'single'
       void refreshExtra()
     }
   } catch {
@@ -216,7 +234,12 @@ const mode = ref(''),
   theme = ref('auto')
 let homeSeq = 0
 const series = computed(() => overview.value?.Series ?? {})
-const u = computed(() => current.value?.Usage ?? overview.value?.Usage)
+const u = computed(() => {
+  const data = current.value?.Usage ?? overview.value?.Usage
+  if (!demo || page.value !== 'traffic' || !data) return data
+  const used = [375, 825, 1075][level.value] * 1e9
+  return { ...data, Used: used, Upload: used * 0.72, Download: used * 0.28, Forecast: (used * 30) / 16 }
+})
 const partial = computed(
   () => u.value && (u.value.Calibration ? u.value.Gap : u.value.Minutes < u.value.Expected),
 )
@@ -414,6 +437,7 @@ function wake() {
   void load()
 }
 onMounted(() => {
+  if (demo) window.addEventListener('hashchange', scene)
   window.addEventListener('locked', lock)
 
   try {
@@ -431,6 +455,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', wake)
 })
 onUnmounted(() => {
+  if (demo) window.removeEventListener('hashchange', scene)
   window.removeEventListener('locked', lock)
   clearInterval(a)
   clearInterval(b)
@@ -524,16 +549,55 @@ const detail = computed(() => hist.value?.Probe)
       {{ active[0].Node }} · {{ eventText(active[0].Label) }}
       {{ active.length > 1 ? tr('等 ') + active.length + tr(' 项') : '' }} ›
     </button>
-    <Fleet v-if="page === 'fleet'" :nodes="nodes" @choose="choose" />
+    <a
+      v-if="demo && page !== 'guide'"
+      href="#guide"
+      style="display: inline-block; color: var(--accent); padding: 11px 4px; text-decoration: none"
+      >‹ {{ t('演示首页', 'All demos') }}</a
+    >
+    <DemoHome v-if="demo && page === 'guide'" />
+    <Routes
+      v-else-if="demo && page === 'routes'"
+      :name="name"
+      :enabled="false"
+      :running="false"
+      :count="3"
+    />
+    <Fleet v-else-if="page === 'fleet'" :nodes="nodes" @choose="choose" />
     <Compare v-else-if="page === 'compare'" :nodes="nodes" :speeds="speeds" />
     <section v-else-if="page === 'speed'">
       <h2>{{ tr('本地测速') }}</h2>
       <SpeedPanel :nodes="nodes" :node="name" :speeds="speeds" all @refresh="refreshExtra" />
     </section>
     <template v-else>
-      <button v-if="nodes.length > 1" class="back link" @click="goto('fleet')">
+      <button v-if="nodes.length > 1 && page !== 'traffic'" class="back link" @click="goto('fleet')">
         {{ tr('‹ 全部服务器') }}
       </button>
+      <section v-if="demo && page === 'traffic'">
+        <h2>{{ t('流量预测', 'Traffic forecast') }}</h2>
+        <nav class="tabs three">
+          <button
+            v-for="(label, i) in [t('正常', 'Normal'), t('预警', 'At risk'), t('超额', 'Over')]"
+            :key="label"
+            :class="{ chosen: i === level }"
+            @click="level = i"
+          >
+            {{ label }}
+          </button>
+        </nav>
+        <p v-if="u">
+          {{ tr('预计周期用量 ') }} <b :class="{ bad: risk }">{{ traffic(u.Forecast) }}</b> /
+          {{ traffic(u.Limit) }}
+        </p>
+        <p>
+          {{
+            t(
+              '点下方流量条查看详情。预测基于网卡统计，账单以服务商为准。',
+              'Tap the usage bar for details. Check your provider for billed usage.',
+            )
+          }}
+        </p>
+      </section>
       <div class="grid">
         <section class="live">
           <div class="row titlebar">
@@ -719,7 +783,7 @@ const detail = computed(() => hist.value?.Probe)
           @more="open('speed')"
         /></div
     ></template>
-    <div class="bottom" v-if="nodes.length > 1">
+    <div class="bottom" v-if="nodes.length > 1 && page !== 'guide'">
       <button
         v-for="(v, k) in navItems"
         :key="k"

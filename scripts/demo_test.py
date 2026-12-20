@@ -14,6 +14,30 @@ with sync_playwright() as pw:
         page.wait_for_timeout(450)
         assert not errors,errors
         page.set_default_timeout(4500)
+        assert page.locator('.choices a').count()==6
+        for scene in ['routes','traffic','speed','single','fleet','compare']:
+            page.locator('.choices a[href="#'+scene+'"]').click()
+            page.wait_for_selector('a[href="#guide"]')
+            if scene=='routes':
+                page.locator('.routes summary').nth(1).click()
+                assert 'ICMP' in page.locator('details[open]').inner_text()
+                assert '＊' in page.locator('details[open]').inner_text()
+            if scene=='traffic':
+                bar=page.locator('progress').first
+                for index,style in [(0,'normal'),(1,'warn'),(2,'critical'),(1,'warn')]:
+                    page.locator('.tabs button').nth(index).click()
+                    assert style in (bar.get_attribute('class') or 'normal')
+            if scene=='speed':
+                assert all(x in page.locator('main').inner_text() for x in ['Aurora','Birch','Cedar'])
+            for width in [320,390,1024,390]:
+                page.set_viewport_size({'width':width,'height':844})
+                assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth'),(scene,width)
+            if scene=='compare': break
+            if '--screenshots' in sys.argv and scene in ['routes','traffic','speed']:
+                page.wait_for_timeout(180)
+                page.screenshot(path='docs/'+lang[:2]+'-'+scene+'.png')
+            page.locator('a[href="#guide"]').click()
+            page.wait_for_selector('.choices')
         top=page.locator('.compare .comprow:not(.subhead)').first
         assert 'Birch' in top.inner_text()
         for w in [320,375,390,430,1024,390]:
