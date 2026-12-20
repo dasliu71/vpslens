@@ -59,13 +59,17 @@ func v65OpenLiveConfig(path string) (v65LiveConfig, error) {
 // state without transmitting a datagram. Refuse any target whose selected
 // IPv4 source does not belong to the approved accounting interface.
 func v65CheckEgress(a v65Approval) error {
-	iface, e := net.InterfaceByName(a.EgressInterface)
+	iface, e := v65MeterInterface(a.EgressInterface)
 	if e != nil || !v65MeterInterfaceUp(iface) {
 		return errV65Approval
 	}
 	addresses, e := iface.Addrs()
 	if e != nil {
-		return errV65Approval
+		addr, err := v65InterfaceIPv4(iface.Name)
+		if err != nil {
+			return errV65Approval
+		}
+		addresses = []net.Addr{&net.IPNet{IP: addr, Mask: net.CIDRMask(32, 32)}}
 	}
 	var locals []netip.Addr
 	for _, addr := range addresses {
@@ -77,7 +81,14 @@ func v65CheckEgress(a v65Approval) error {
 	if len(locals) == 0 {
 		return errV65Approval
 	}
-	for _, t := range append(slices.Clone(a.Measurements), a.PacketEcho) {
+	targets := append(slices.Clone(a.Measurements), a.PacketEcho)
+	for _, t := range a.Measurements {
+		if t.BackupPort != 0 {
+			t.Port = t.BackupPort
+			targets = append(targets, t)
+		}
+	}
+	for _, t := range targets {
 		dest := net.UDPAddrFromAddrPort(netip.AddrPortFrom(t.Address, t.Port))
 		conn, e := net.DialUDP("udp4", nil, dest)
 		if e != nil {
@@ -132,7 +143,7 @@ func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 	if e != nil {
 		return zero, e
 	}
-	if len(c.Bandwidth) > 20 {
+	if len(c.Bandwidth) > 22 {
 		return zero, errV65Approval
 	}
 	sites := make(map[string]v65IPerfSite, len(c.Bandwidth))
@@ -149,7 +160,7 @@ func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 		speed: &v65IPerfAdapter{Tool: speed, Sites: sites, Meter: meter}, limits: limits, latencySpacing: 75 * time.Millisecond,
 		basic: func(context.Context) (NetworkSettings, error) {
 			local := readNetworkSettings()
-			i, e := net.InterfaceByName(a.EgressInterface)
+			i, e := v65MeterInterface(a.EgressInterface)
 			if e != nil {
 				return NetworkSettings{}, e
 			}
@@ -193,12 +204,20 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 		return history, nil
 	}
 	receipt := v65ReceiptKey(cfg.Approval)
-	return &v65Panel{store: st, worker: &v65JobWorker{store: st, receipt: receipt, measurementScope: v65LocalMeterScope(), fingerprint: v65LiveFingerprint(cfg, workflow)}, lifetime: ctx, budget: cfg.Approval.BidirectionalLimit,
-		checkReady: func() bool { return cfg.Approval.valid(time.Now()) && st.receiptUnused(receipt) },
+	var budget v65ManualBudget
+	if cfg.Approval.Schema == 2 {
+		budget = v65ManualBudget{cfg.Approval.BidirectionalLimit, cfg.Approval.ManualDailyLimit}
+		receipt = ""
+	}
+	return &v65Panel{store: st, worker: &v65JobWorker{manual: budget, store: st, receipt: receipt, measurementScope: v65LocalMeterScope(), fingerprint: v65LiveFingerprint(cfg, workflow)}, lifetime: ctx, budget: cfg.Approval.BidirectionalLimit,
+		checkReady: func() bool { return cfg.Approval.valid(time.Now()) && (receipt == "" || st.receiptUnused(receipt)) },
 		prepare: func() ([5]v65JobStage, error) {
 			var no [5]v65JobStage
 			if !cfg.Approval.valid(time.Now()) {
 				return no, errV65Approval
+			}
+			if workflow.speed.(*v65IPerfAdapter).Tool.verify() != nil {
+				return no, errV65IPerfTool
 			}
 			if cfg.RouteEngine != v65NativeEngine {
 				if e := v65RouteSocketPreflight(); e != nil {
@@ -214,18 +233,30 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 }
 
 func v65LiveFingerprint(cfg v65LiveConfig, workflow v65Workflow) string {
+	// Ordering determines which stations are reserves, and affects comparisons.
+	var order []string
+	for _, target := range workflow.plan.Targets {
+		if target.Kind == "domestic" || target.Kind == "international" {
+			order = append(order, target.ID+"@"+strconv.Itoa(int(target.BackupPort)))
+		}
+	}
 	return v65PlanFingerprint(cfg.Approval.PriorityProvince, workflow.plan.Targets,
-		[]string{"IPv4", "tcp-connect-20x75ms", workflow.routeRevision, "iperf3:" + cfg.IPerfVersion, "domestic-optional:" + strconv.FormatBool(cfg.Approval.DomesticOptional),
+		[]string{"ordered-standby-v1:" + strings.Join(order, ","), "IPv4", "tcp-connect-20x75ms", workflow.routeRevision, "iperf3:" + cfg.IPerfVersion, "domestic-optional:" + strconv.FormatBool(cfg.Approval.DomesticOptional),
 			strconv.FormatUint(cfg.MinSampleBytes, 10), strconv.FormatUint(cfg.MaxLegPayload, 10), strconv.Itoa(int(cfg.MinSeconds)), strconv.Itoa(int(cfg.TimeoutSeconds))})
 }
 
-func v65ValidateLocalConfig(ctx context.Context, path string) error {
+func v65ValidateLocalConfig(ctx context.Context, path string, strict bool) error {
 	if ctx == nil {
 		return errors.New("invalid preflight context")
 	}
 	cfg, e := v65OpenLiveConfig(path)
 	if e != nil {
 		return e
+	}
+	if strict {
+		if e = v65StrictInventory(cfg.Approval); e != nil {
+			return e
+		}
 	}
 	_, e = v65PrepareLive(ctx, cfg)
 	return e
@@ -256,4 +287,14 @@ func v65LocalMeterScope() string {
 	}
 	sum := sha256.Sum256([]byte(machine))
 	return hex.EncodeToString(sum[:])
+}
+
+func v65StrictInventory(a v65Approval) error {
+	p := a.plan()
+	p.DomesticOptional = false
+	gaps := p.readiness(a.PriorityProvince)
+	if len(gaps) > 0 {
+		return errors.New("incomplete coverage: " + strings.Join(gaps, ", "))
+	}
+	return nil
 }

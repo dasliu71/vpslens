@@ -36,6 +36,7 @@ type v65JobStage struct {
 }
 
 type v65JobWorker struct {
+	manual           v65ManualBudget
 	store            v65JobStore
 	fingerprint      string
 	receipt          string
@@ -73,7 +74,7 @@ func (w *v65JobWorker) startInBatch(lifetime context.Context, id, batch string, 
 			return false, e
 		}
 	}
-	started, err := w.store.startWithBatch(id, w.fingerprint, w.receipt, batch, time.Now())
+	started, err := w.store.startReserved(id, w.fingerprint, w.receipt, batch, time.Now(), w.manual)
 	if err != nil || !started {
 		release()
 		return started, err

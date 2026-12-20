@@ -1,4 +1,4 @@
-# Local full-health preflight (private candidate)
+# Local full-health preflight
 
 The full-health executor is off by default. The existing panel and scheduled
 monitoring do not need a new policy. Do not feed the executor a public
@@ -117,3 +117,33 @@ Only recorded failed stations may run again; successful stations are not
 probed, and prior results remain separate and unchanged. Keep a combined traffic
 reserve. Failure codes distinguish a busy server, reset, connection error and
 invalid result without exposing raw tool text or endpoint identities.
+
+
+### Repeatable manual checks
+
+Schema 1 remains a one-use trial. For a private operator-managed inventory set
+`Approval.Schema` to 2 and `Approval.ManualDailyLimit` to a number of bytes
+between `BidirectionalLimit` and 10,000,000,000 inclusive. Set a real
+`VerifiedOn` after reviewing each endpoint and the egress meter. Set
+`Expires` to an explicit cutoff or omit it for a standing manual policy.
+Review and remove obsolete servers locally. Keep the policy and executables
+outside public web roots. With systemd credentials, load the file as
+`config.json.full-health.json` alongside `config.json`. Restart the service
+to apply or revoke a policy.
+
+Each authenticated start requires confirmation and reserves a full run in
+SQLite. Finished checks charge observed interface bytes. Interrupted and
+cancelled checks conservatively keep the reservation for 24 hours. Reopening
+a page never starts a check. The cap limits diagnostics, not other traffic,
+and does not predict a provider invoice.
+
+Use `-validate-full-coverage` to require two sites per mainland carrier
+and eight international sites during a local no-traffic check. For a
+partial international-only profile use `-validate-full-health`.
+Only approved distinct addresses count as sites. Extra sites in policy
+order are standbys (up to ten mainland and twelve international sites
+total). Each throughput measurement may have one explicit `BackupPort`
+on the same host, covered by the same operator authorization. A short
+busy/reset handshake can be retried once per direction after a pause.
+Ports are never discovered dynamically. Failed and single-direction
+samples remain visible and do not count as bidirectional results.

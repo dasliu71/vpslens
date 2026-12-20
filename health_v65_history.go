@@ -96,6 +96,9 @@ func (s v65JobStore) startWithReceipt(id, fp, receipt string, at time.Time) (boo
 	return s.startWithBatch(id, fp, receipt, "", at)
 }
 func (s v65JobStore) startWithBatch(id, fp, receipt, batch string, at time.Time) (bool, error) {
+	return s.startReserved(id, fp, receipt, batch, at, v65ManualBudget{})
+}
+func (s v65JobStore) startReserved(id, fp, receipt, batch string, at time.Time, b v65ManualBudget) (bool, error) {
 	if batch != "" && (!healthToken.MatchString(batch) || fp == "" || receipt == "") {
 		return false, errors.New("invalid measurement batch")
 	}
@@ -120,6 +123,14 @@ func (s v65JobStore) startWithBatch(id, fp, receipt, batch string, at time.Time)
 	n, e := res.RowsAffected()
 	if e != nil || n != 1 {
 		return false, e
+	}
+	if b != (v65ManualBudget{}) {
+		if receipt != "" || !b.available(tx, at) {
+			return false, errV65Daily
+		}
+		if _, e = tx.Exec("INSERT INTO health_full_reservations VALUES(?,?)", id, b.Run); e != nil {
+			return false, e
+		}
 	}
 	if receipt != "" {
 		lock, e := tx.Exec(`INSERT INTO health_full_trial_receipt VALUES(?,?) ON CONFLICT DO NOTHING`, receipt, id)

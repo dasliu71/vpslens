@@ -151,7 +151,7 @@ func v65FailedInternational(targets []v65Target, old []v65Evidence) ([]v65RetryS
 			international = append(international, t)
 		}
 	}
-	if len(international) < 8 || len(international) > 10 {
+	if len(international) < 8 || len(international) > 12 {
 		return nil, errV65Approval
 	}
 	slots := make(map[string]int, len(international))
@@ -200,6 +200,9 @@ func v65RetryInternational(ctx context.Context, policyPath, dbPath, id string, o
 	cfg, e := v65OpenLiveConfig(policyPath)
 	if e != nil {
 		return e
+	}
+	if cfg.Approval.Schema != 1 {
+		return errV65Approval
 	}
 	w, e := v65PrepareLive(ctx, cfg)
 	if e != nil {

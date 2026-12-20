@@ -101,6 +101,13 @@ with tempfile.TemporaryDirectory() as tmp:
                     page.set_viewport_size({"width":width,"height":844})
                     assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), (scheme,width)
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (scheme,width)
+            old_id=run["ID"]
+            card.get_by_role("button",name="开始完整体检").click()
+            page.get_by_role("button",name="确认开始").click()
+            card.get_by_text("重点延迟 · 5/18").wait_for()
+            assert run["ID"] != old_id
+            card.get_by_role("button",name="停止体检").click()
+            card.get_by_text("已停止",exact=False).first.wait_for()
             assert not errors, errors
             print("PASS: synthetic full-check card at 320/375/390/430px, one confirmation, progress after reload, cancellation, and history, guarded comparison, redacted JSON and PNG preview in light/dark modes")
             browser.close()

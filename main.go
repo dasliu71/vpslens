@@ -539,6 +539,7 @@ func main() {
 	verify := flag.Bool("validate", false, "check config without starting the service")
 	file := flag.String("config", "", "local config JSON")
 	full := flag.String("full-health-policy", "", "optional local operator approval policy")
+	strictCoverage := flag.Bool("validate-full-coverage", false, "check mandatory domestic and international coverage without probing")
 	fullCheck := flag.Bool("validate-full-health", false, "verify a local full-check policy without probing targets")
 	retryInternational := flag.String("retry-international", "", "retry a wholly unsuccessful international stage of a saved isolated run (local operator)")
 	db := flag.String("db", "vpslens.db", "SQLite path")
@@ -563,13 +564,13 @@ func main() {
 		f.Close()
 	}
 	c.fullHealthPolicy = fullHealthPolicyPath(*full, *file)
-	if *fullCheck {
+	if *fullCheck || *strictCoverage {
 		if c.fullHealthPolicy == "" {
 			log.Fatal("a local full-check policy is required")
 		}
 		dry, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
-		if e := v65ValidateLocalConfig(dry, c.fullHealthPolicy); e != nil {
+		if e := v65ValidateLocalConfig(dry, c.fullHealthPolicy, *strictCoverage); e != nil {
 			log.Fatal(e)
 		}
 		fmt.Println("VPSLens full health policy and tool preflight OK (no probes sent)")

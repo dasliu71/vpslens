@@ -9,7 +9,7 @@ type Evidence = {
   Stage:number; Slot:string; Local?:{ MTU:number; Congestion?:string; Queue?:string; TCPReceive?:number[]; TCPSend?:number[]; Packet?:{ Protocol:string; IPv4Bytes:number; ExactEcho:boolean; ExactPortUnreachable?:boolean; Loopback:boolean; Status:string } }
   Latency?:{ Province:string; Carrier:string; Stats:{ Median?:number|null; P95?:number|null; Valid:number; Attempts:number; FailureRate?:number|null }}
   Route?:{ Province:string; Carrier:string; Protocol:string; Status:string; Reached:boolean; Visible:number; AS?: number[]; Access?:string; Backbone?:string; EntranceVerified?:boolean; ConflictingEvidence?:boolean; Hops?:{ TTL:number; AS?:number; RTTMS?:number }[] }
-  Speed?:{ Carrier?:string; Status:string; ObservedWireBytes:number; WireReliable:boolean; Upload?:{ ReceivedBytes:number; Duration:number }; Download?:{ ReceivedBytes:number; Duration:number } }
+  Speed?:{ Carrier?:string; Backup?:boolean; FailureReason?:string; Status:string; ObservedWireBytes:number; WireReliable:boolean; Upload?:{ ReceivedBytes:number; Duration:number; IPerf?:{BackupPortUsed?:boolean} }; Download?:{ ReceivedBytes:number; Duration:number; IPerf?:{BackupPortUsed?:boolean} } }
 }
 type HistoryRow={ID:string; State:string; Started:number; Ended:number; WireBytes:number}
 type Change={Province:string; Carrier:string; MedianMS:number; P95MS:number; FailurePoints:number}
@@ -36,7 +36,7 @@ const days=ref(7)
 let sequence=0, historySequence=0
 const filterQuery=()=> '&days='+days.value+'&peak='+(peak.value?'1':'0')
 function ms(n?:number|null){ return n==null ? '–' : n.toFixed(1)+' ms' }
-function rate(s?:{ ReceivedBytes:number; Duration:number }){
+function rate(s?:{ ReceivedBytes:number; Duration:number; IPerf?:{BackupPortUsed?:boolean} }){
   return !s || s.Duration<=0 ? '–' : (s.ReceivedBytes*8000/s.Duration).toFixed(1)+' Mbps'
 }
 function carrierName(value?:string){
@@ -58,6 +58,16 @@ function routeStatus(value:string){
     case 'tool-failed': return t('工具失败','Tool failed')
     default: return t('无逐跳证据','No visible hop evidence')
   }
+}
+function coverage(stage:number){
+  const ok=report.value?.filter(r=>r.Stage===stage && r.Speed?.Status==='complete' && r.Speed.Upload && r.Speed.Download)??[]
+  if(stage===5)return t('双向有效 ','Bidirectional ')+ok.length+'/8'
+  return ['telecom','unicom','mobile'].map(c=>carrierName(c)+' '+ok.filter(r=>r.Speed?.Carrier===c).length+'/2').join(' · ')
+}
+function speedDetail(s:NonNullable<Evidence['Speed']>){
+  const reason=s.FailureReason
+  const label=reason==='server-busy'?t('服务端繁忙','Server busy'):reason==='connection-reset'?t('连接被重置','Connection reset'):reason==='connect-failed'?t('连接失败','Connection failed'):''
+  return [s.Backup?t('备用站','Backup'):'',s.Upload?.IPerf?.BackupPortUsed||s.Download?.IPerf?.BackupPortUsed?t('备用端口','Backup port'):'',speedStatus(s.Status),label].filter(Boolean).join(' · ')
 }
 function speedStatus(value:string){
   switch(value){
@@ -157,7 +167,7 @@ async function previewImage(){
     }else if(row.Speed){
       const r=row.Speed
       s.lines.push(r.Status==='domestic-unavailable' ? speedStatus(r.Status) :
-        (carrierName(r.Carrier)||t('测速站','Test site'))+' '+row.Slot+' · '+speedStatus(r.Status)+' · ↑ '+rate(r.Upload)+' / ↓ '+rate(r.Download))
+        (carrierName(r.Carrier)||t('测速站','Test site'))+' '+row.Slot+' · '+speedDetail(r)+' · ↑ '+rate(r.Upload)+' / ↓ '+rate(r.Download))
     }
   }
   try{
@@ -235,7 +245,7 @@ onUnmounted(()=>{
       <p v-if="state?.Run">{{ stamp(state.Run.Ended || state.Run.Started) }} · {{ stateText }}</p>
       <p v-else>{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
       <button v-if="state?.Run" class="link" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看报告','View report') }}</button>
-      <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('没有有效的本机体检审批，历史报告仍可查看。','No valid local approval. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
+      <small v-if="state?.Unavailable">{{ state.Unavailable==='daily-budget'?t('最近 24 小时剩余额度不足，额度恢复后可再次体检。','Not enough allowance in the rolling 24-hour window. Try after earlier checks expire.') : state.Unavailable==='approval-unavailable' ? t('没有有效的本机体检审批，历史报告仍可查看。','No valid local approval. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
       <button v-if="state?.Ready" :disabled="pending" class="link" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
     </template>
     <button v-if="state?.Run" class="link" :aria-expanded="showHistory" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
@@ -267,7 +277,7 @@ onUnmounted(()=>{
       </details>
       <p v-if="!report?.length">{{ t('这次没有可展示的测量记录。','No measurement records are available for this check.') }}</p>
       <details v-for="(title,index) in stages" v-show="report?.some(row=>row.Stage===index+1)" :key="title">
-        <summary>{{ title }}</summary>
+        <summary>{{ title }}<small v-if="index===3 || index===4"> · {{ coverage(index+1) }}</small></summary>
         <ul>
           <li v-for="row in report?.filter(entry=>entry.Stage===index+1)" :key="row.Slot">
             <template v-if="row.Local">
@@ -301,7 +311,7 @@ onUnmounted(()=>{
             <template v-else-if="row.Speed">
               <strong>{{ carrierName(row.Speed.Carrier) || t('测速站','Test site') }} {{ row.Slot }}</strong>
               <span>{{ t('上传','Upload') }} {{ rate(row.Speed.Upload) }} · {{ t('下载','Download') }} {{ rate(row.Speed.Download) }}</span>
-              <small>{{ speedStatus(row.Speed.Status) }}<template v-if="row.Speed.WireReliable"> · {{ t('接口双向差值','Interface delta') }} {{ (row.Speed.ObservedWireBytes/1e6).toFixed(2) }} MB</template></small>
+              <small>{{ speedDetail(row.Speed) }}<template v-if="row.Speed.WireReliable"> · {{ t('接口双向差值','Interface delta') }} {{ (row.Speed.ObservedWireBytes/1e6).toFixed(2) }} MB</template></small>
             </template>
           </li>
         </ul>

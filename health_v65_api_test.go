@@ -100,4 +100,46 @@ func TestV65FullAPICommitsProgressAfterClientDisconnect(t *testing.T) {
 	if out := request(bg, "POST", path, `{"Action":"cancel","ID":"`+id+`"}`, true); out.Code != 202 {
 		t.Fatalf("cancel: %d", out.Code)
 	}
+
+	// The same authenticated phone can start another manual check after cancellation.
+	worker.mu.Lock()
+	done := worker.done
+	worker.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("cancel timeout")
+		}
+	}
+	worker.manual = v65ManualBudget{1000, 2000}
+	stages[1].Run = stages[0].Run
+	for _, next := range []string{"synthetic-second-01", "synthetic-third-002"} {
+		body := strings.Replace(start, id, next, 1)
+		if res := request(bg, "POST", path, body, true); res.Code != 200 {
+			t.Fatalf("repeat: %d", res.Code)
+		}
+		worker.mu.Lock()
+		ch := worker.done
+		worker.mu.Unlock()
+		if ch != nil {
+			select {
+			case <-ch:
+			case <-time.After(2 * time.Second):
+				t.Fatal("job timeout")
+			}
+		}
+		readback := request(bg, "GET", path+"?report=1&id="+next, "", true)
+		var st v65PanelState
+		if json.Unmarshal(readback.Body.Bytes(), &st) != nil || st.Run == nil || st.Run.ID != next || st.Run.State != "complete" || !st.Ready {
+			t.Fatalf("repeat lost: %v", readback.Code)
+		}
+		if again := request(bg, "POST", path, body, true); again.Code != 200 {
+			t.Fatal("idempotent rerun")
+		}
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM health_full_reservations").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("duplicate runs: %d", count)
+	}
 }

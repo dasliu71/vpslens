@@ -35,7 +35,7 @@ type v65JobStore struct{ db *sql.DB }
 var errV65Stale = errors.New("full check progress is stale")
 
 func (s v65JobStore) initialize() error {
-	_, err := s.db.Exec(v65JobTable + v65EvidenceTable + v65HistoryTables + v65PairTable)
+	_, err := s.db.Exec(v65JobTable + v65EvidenceTable + v65HistoryTables + v65PairTable + v65Reservations)
 	return err
 }
 

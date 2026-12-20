@@ -33,7 +33,7 @@ func v65RegionsFor(priority string, n int) []string {
 type v65Target struct {
 	ID, Kind, Province, Carrier          string
 	Address                              netip.Addr
-	Port, UDPPort                        uint16
+	Port, UDPPort, BackupPort            uint16
 	Protocols                            []string
 	OperatorEvidence, PermissionEvidence string
 	CheckedAt                            time.Time

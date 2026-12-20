@@ -117,7 +117,7 @@ func (a *v65IPerfAdapter) measurePinned(ctx context.Context, t v65Target, p v65I
 		}
 	}()
 	var sample v65TransferSample
-	sample, err = a.runPair(run, t, p, d, l)
+	sample, err = a.runPair(run, t, p, d, l, start)
 	close(stop)
 	watchErr := <-watched
 	v, meterErr := a.Meter()
@@ -138,14 +138,26 @@ func (a *v65IPerfAdapter) measurePinned(ctx context.Context, t v65Target, p v65I
 	return sample, nil
 }
 
-func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSite, d v65Direction, l v65TransferLimits) (v65TransferSample, error) {
+func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSite, d v65Direction, l v65TransferLimits, start v65Meter) (v65TransferSample, error) {
+	primary := t.Port
+	retried := false
 	fmtU := func(v uint64) string { return strconv.FormatUint(v, 10) }
 	measure := func(request uint64, check v65TransferLimits, warmup bool) (v65TransferSample, uint64, *float64, error) {
-		args := []string{"-4", "-c", t.Address.String(), "-p", fmtU(uint64(t.Port)), "-J", "-P", "1", "-n", fmtU(request), "-l", fmtU(v65IPerfBlock), "-b", fmtU(p.PacingBPS), "--connect-timeout", "2000", "-i", "0.25"}
-		if d == v65Download {
-			args = append(args, "-R")
-		}
-		raw, e := a.Tool.invoke(ctx, 1<<20, args...)
+		raw, e := v65PhaseCall(ctx, &retried, start, p, l.MaxPayload, a.Meter, 3*time.Second, func() ([]byte, error) {
+			if retried && t.BackupPort != 0 {
+				t.Port = t.BackupPort
+
+			}
+			args := []string{"-4", "-c", t.Address.String(), "-p", fmtU(uint64(t.Port)), "-J", "-P", "1", "-n", fmtU(request), "-l", fmtU(v65IPerfBlock), "-b", fmtU(p.PacingBPS), "--connect-timeout", "2000", "-i", "0.25"}
+			if d == v65Download {
+				args = append(args, "-R")
+			}
+			data, err := a.Tool.invoke(ctx, 1<<20, args...)
+			if err == nil {
+				err = v65IPerfReportedError(data)
+			}
+			return data, err
+		})
 		if e != nil {
 			return v65TransferSample{}, 0, nil, e
 		}
@@ -203,7 +215,7 @@ func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSi
 		return v65TransferSample{}, errors.Join(errV65Sample, e)
 	}
 	sample.IPerf = &v65IPerfEvidence{
-		ToolVersion: a.Tool.version, PacingBPS: p.PacingBPS, WarmupRequested: p.WarmupRequest,
+		BackupPortUsed: t.Port != primary, ToolVersion: a.Tool.version, PacingBPS: p.PacingBPS, WarmupRequested: p.WarmupRequest,
 		WarmupReceived: warm.ReceivedBytes, WarmupSent: sentWarm, WarmupDuration: warm.Duration,
 		SampleRequested: p.SampleRequest, SampleSent: sent, LoadedSenderMeanRTTMilliseconds: rtt,
 		IdleRTTUnavailable: "no-separately-approved-idle-latency-target",
@@ -212,4 +224,61 @@ func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSi
 		sample.IPerf.LoadedRTTUnavailable = "sender-did-not-report-rtt"
 	}
 	return sample, nil
+}
+
+// Allow one short handshake retry across BOTH phases of a direction. The
+// original timeout, traffic watchdogs and site reservation stay in force.
+func v65PhaseCall(ctx context.Context, retried *bool, start v65Meter, p v65IPerfSite, required uint64, meter func() (v65Meter, error), delay time.Duration, call func() ([]byte, error)) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	before, err := meter()
+	if err != nil {
+		return nil, errV65SiteMeter
+	}
+	gate := newV65TrafficGate(start, p.MaxWireBytes, p.StopReserve)
+	if _, _, stop := gate.observe(before); !gate.Valid {
+		return nil, errV65SiteMeter
+	} else if stop {
+		return nil, errV65SiteCap
+	}
+	data, err := call()
+	if *retried || (!errors.Is(err, errV65IPerfBusy) && !errors.Is(err, errV65IPerfReset)) {
+		return data, err
+	}
+	after, e := meter()
+	_, _, stop := gate.observe(after)
+	if e != nil || !gate.Valid {
+		return nil, errV65SiteMeter
+	}
+	if stop {
+		return nil, errV65SiteCap
+	}
+	// A partial transfer must not be replayed. Count unrelated traffic too.
+	if after.RX-before.RX+after.TX-before.TX > 8192 {
+		return nil, err
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+		return nil, err
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	now, e := meter()
+	used, _, stop := gate.observe(now)
+	if e != nil || !gate.Valid {
+		return nil, errV65SiteMeter
+	}
+	if stop || required > gate.Limit-gate.Reserved-used {
+		return nil, errV65SiteCap
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	*retried = true
+	return call()
 }

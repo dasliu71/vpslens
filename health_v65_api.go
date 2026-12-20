@@ -40,6 +40,10 @@ func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
 			reason = "admission-unavailable"
 		}
 	}
+	if ready && p.worker.manual.Day > 0 && !p.worker.manual.available(p.store.db, time.Now()) {
+		ready = false
+		reason = "daily-budget"
+	}
 	if r.Method == http.MethodGet {
 		if p == nil {
 			jsonOut(w, v65PanelState{})
@@ -136,7 +140,7 @@ func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, e = p.worker.start(p.lifetime, in.ID, stages)
-		if errors.Is(e, errV65ReceiptUsed) || errors.Is(e, errV65ProbeBusy) {
+		if errors.Is(e, errV65Daily) || errors.Is(e, errV65ReceiptUsed) || errors.Is(e, errV65ProbeBusy) {
 			w.WriteHeader(409)
 			return
 		}

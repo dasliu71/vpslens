@@ -72,7 +72,7 @@ func (w v65Workflow) prepare() ([5]v65JobStage, error) {
 			bands[1] = append(bands[1], t)
 		}
 	}
-	if len(bands[0]) > 10 || len(bands[1]) > 10 {
+	if len(bands[0]) > 10 || len(bands[1]) > 12 {
 		return off, errV65WorkflowNotReady
 	}
 	var gate v65TrafficGate
@@ -248,19 +248,38 @@ func (w v65Workflow) prepare() ([5]v65JobStage, error) {
 			if e = publish(0, len(targets), used); e != nil {
 				return e
 			}
-			accepted := 0
+			seen := map[string]int{}
 			carriers := map[string]int{}
 			for i, target := range targets {
 				if e = ctx.Err(); e != nil {
 					return e
 				}
-				row := v65MeasureThroughput(ctx, target, w.limits, &gate, w.meter, w.warning, w.speed)
 				carrier := ""
 				if k == 0 {
 					carrier = target.Carrier
 				}
+				// Keep the configured slot order. Every backup is separately
+				// approved and reserved before starting the job.
+				goal := 8
+				if k == 0 {
+					goal = 2
+				}
+				seen[carrier]++
+				backup := seen[carrier] > goal
+				if carriers[carrier] >= goal {
+					bytes, e := use()
+					if e != nil {
+						return e
+					}
+					if e = publish(i+1, len(targets), bytes); e != nil {
+						return e
+					}
+					continue
+				}
+				row := v65MeasureThroughput(ctx, target, w.limits, &gate, w.meter, w.warning, w.speed)
 				entry, e := v65SafeThroughput(k+4, i+1, carrier, row)
 				if e == nil {
+					entry.Speed.Backup = backup
 					e = save(entry)
 				}
 				if e != nil {
@@ -277,7 +296,6 @@ func (w v65Workflow) prepare() ([5]v65JobStage, error) {
 					return errV65TrialStop
 				}
 				if row.Status == "complete" && row.Upload != nil && row.Download != nil {
-					accepted++
 					carriers[carrier]++
 				}
 			}
@@ -287,7 +305,7 @@ func (w v65Workflow) prepare() ([5]v65JobStage, error) {
 						return errV65StagePartial
 					}
 				}
-			} else if accepted < 8 {
+			} else if carriers[""] < 8 {
 				return errV65StagePartial
 			}
 			return nil

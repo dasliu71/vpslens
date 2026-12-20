@@ -93,6 +93,7 @@ type v65PublicRoute struct {
 }
 
 type v65PublicSpeed struct {
+	Backup            bool `json:",omitempty"`
 	ObservedWireBytes uint64
 	WireReliable      bool
 	Carrier           string             `json:",omitempty"`
@@ -207,7 +208,7 @@ func v65SafeRoute(row v65RouteResult) (v65Evidence, error) {
 }
 
 func v65SafeThroughput(stage, ordinal int, carrier string, r v65ThroughputResult) (v65Evidence, error) {
-	if stage != 4 && stage != 5 || ordinal < 1 || ordinal > 10 ||
+	if stage != 4 && stage != 5 || ordinal < 1 || ordinal > 12 || stage == 4 && ordinal > 10 ||
 		stage == 4 && !slices.Contains(healthCarriers, carrier) || stage == 5 && carrier != "" ||
 		!slices.Contains([]string{"complete", "not-approved", "traffic-meter-unavailable", "cancelled", "traffic-budget", "site-budget", "timeout", "warmup-failed", "sample-failed", "measurement-failed", "invalid-sample"}, r.Status) {
 		return v65Evidence{}, errors.New("invalid throughput evidence")

@@ -2,6 +2,8 @@
 
 ## 6.5.0 · On-demand network diagnostics / 按需网络体检
 
+- Support repeatable, confirmed checks with an opt-in local policy, rolling
+  traffic admission, approved alternate ports and standby sites.
 - Add a manually triggered background check with a compact mobile report, history,
   redacted export, separate TCP and UDP route evidence, and budget protection.
 - An overseas VPS using the official Ookla CLI did not obtain valid mainland
