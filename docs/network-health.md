@@ -1,13 +1,13 @@
 # Network health / 网络体检
 
-## 6.4.0
+## 6.4.1
 
 Device testing and its HTTP routes have been retired. Existing local speed records stay in the database for rollback. The server keeps up to 100 reports per node for 90 days. Manual UDP observations for configured return targets enter the normal trace history, even when their report is deleted. History reuse requires a matching target fingerprint, address family, method and observation within 15 minutes. No match is unmeasured. An unconfirmed endpoint is counted separately.
 
 手机测速入口和接口已移除。旧数据保留供回滚。常用目标的手动回程也写入日常历史，删除报告不会删除日常观测。15 分钟内未匹配到有效路径按未检测展示，终点未确认单独计数。每台机器最多保留 100 份、90 天的报告。
-A near-source AS4134 hop at 5 ms or less followed by two consecutive CN2 hops each at least 60 ms slower shifts the estimated entry to the first CN2 hop. This heuristic cannot verify a service tier.
+A contiguous run of near-source AS4134 hops at 5 ms or less each followed by two consecutive CN2 hops each at least 60 ms slower shifts the estimated entry to the first CN2 hop. This heuristic cannot verify a service tier.
 
-若 AS4134 延迟不超过 5 毫秒，紧邻两跳均为 CN2 且各自延迟增幅至少 60 毫秒，估计入口后移到首个 CN2 跳点。该规则不能证明商业线路等级。
+若近端连续一个或多个 AS4134 跳点的延迟均不超过 5 毫秒，紧邻两跳均为 CN2 且各自延迟增幅至少 60 毫秒，估计入口后移到首个 CN2 跳点。该规则不能证明商业线路等级。
 
 
 ### Consent and traffic / 外部查询和流量

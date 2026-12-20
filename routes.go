@@ -811,6 +811,11 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 		t.RouteKey = ""
 		if t.Quality == nil {
 			t.Quality = qualityLabel(t.Hops)
+		} else if t.Quality.EntryAS == 4134 || (t.Quality.EntryAS == 4809 && t.Quality.Transit == "NoData") {
+			// Re-evaluate only the corrected near-origin pattern; preserve original records.
+			if adjusted := qualityLabel(t.Hops); adjusted.Transit == "AS4134" && adjusted.EntryAS == 4809 {
+				t.Quality = adjusted
+			}
 		}
 		t.interpretStoredRoute(s.cfg.EntranceRecords, time.Now().Unix())
 		if history != "" {

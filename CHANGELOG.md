@@ -1,5 +1,11 @@
 # Changelog
 
+## 6.4.1 · Adjacent transit hops / 连续近端跳点
+
+Handle multiple adjacent, low-latency AS4134 hops before a sustained jump into CN2. Re-evaluate matching route history on read and keep the stored observations intact. Labels remain estimates.
+
+修复连续低延迟 AS4134 跳点导致入口判定过早的问题。读取回程历史时按新规则复算，保留原观测。推断不代表商业等级认证。
+
 ## 6.4.0 · Network diagnostics / 网络诊断
 
 - Remove browser speed testing. Keep old data for rollback. Compare visible route segments with separate estimates for TCP and UDP. Route labels describe observations and cannot verify a commercial service tier.

@@ -76,12 +76,20 @@ func qualityLabel(hops []Hop) *QualityLabel {
 	// An overseas PoP can use an address registered in mainland China.
 	// Only shift a near-origin 163 estimate across a sustained latency step
 	// with two consecutive CN2 observations. A single slow reply is insufficient.
-	if entry >= 0 && entry+2 < len(hops) && as[entry] == 4134 && as[entry+1] == 4809 && as[entry+2] == 4809 {
-		a, b, c := hops[entry], hops[entry+1], hops[entry+2]
-		if a.MS != nil && b.MS != nil && c.MS != nil && *a.MS > 0 && *a.MS <= 5 &&
-			b.TTL == a.TTL+1 && c.TTL == b.TTL+1 && *b.MS-*a.MS >= 60 && *c.MS-*a.MS >= 60 {
-			entry++
+	for k := entry; k >= 0 && k+2 < len(hops) && as[k] == 4134; k++ {
+		a, b, c := hops[k], hops[k+1], hops[k+2]
+		if a.MS == nil || *a.MS <= 0 || *a.MS > 5 || b.TTL != a.TTL+1 {
+			break
 		}
+		if as[k+1] == 4134 {
+			continue
+		}
+		if as[k+1] == 4809 && as[k+2] == 4809 && b.MS != nil && c.MS != nil &&
+			c.TTL == b.TTL+1 && *b.MS-*a.MS >= 60 && *c.MS-*a.MS >= 60 {
+			entry = k + 1
+			q.Transit = "AS4134"
+		}
+		break
 	}
 	if entry >= 0 && as[entry] == 17676 {
 		entry++
@@ -89,7 +97,7 @@ func qualityLabel(hops []Hop) *QualityLabel {
 	if entry >= 0 && entry < len(as) {
 		q.EntryTTL = hops[entry].TTL
 		q.EntryAS = as[entry]
-		for j := entry - 1; j >= 0; j-- {
+		for j := entry - 1; j >= 0 && q.Transit == "NoData"; j-- {
 			a := as[j]
 			if a == 0 || routeNetwork(a) != "" || a == 4808 || a == 4538 || a == 7497 {
 				continue

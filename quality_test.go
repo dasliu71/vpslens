@@ -80,3 +80,20 @@ func TestNearOriginTransit(t *testing.T) {
 		t.Fatal(q)
 	}
 }
+
+func TestNearTransitChain(t *testing.T) {
+	near, high := 1.1, 101.0
+	h := []Hop{{TTL: 2, Address: "114.114.114.0/24", AS: 4134, MS: &near}, {TTL: 3, Address: "114.114.115.0/24", AS: 4134, MS: &near}, {TTL: 4, Address: "59.43.1.0/24", MS: &high}, {TTL: 5, Address: "59.43.2.0/24", MS: &high}, {TTL: 6, Address: "202.97.1.0/24", AS: 4134, MS: &high}}
+	if q := qualityLabel(h); q.EntryTTL != 4 || q.Transit != "AS4134" || q.Line != "CN2GIA" {
+		t.Fatal(q)
+	}
+	h[0].MS = &high
+	if q := qualityLabel(h); q.Line != "163" {
+		t.Fatal(q)
+	}
+	h[0].MS = &near
+	h[0].TTL = 1
+	if q := qualityLabel(h); q.Line != "163" {
+		t.Fatal(q)
+	}
+}
