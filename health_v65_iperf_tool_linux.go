@@ -133,6 +133,9 @@ func (t *v65IPerfTool) invoke(ctx context.Context, limit int, args ...string) ([
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if reported := v65IPerfReportedError(out.buffer.Bytes()); reported != nil {
+			return nil, reported
+		}
 		return nil, errV65IPerfOutput
 	}
 	return out.buffer.Bytes(), nil

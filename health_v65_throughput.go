@@ -55,9 +55,31 @@ func (s v65TransferSample) Mbps() float64 {
 type v65ThroughputResult struct {
 	Upload, Download *v65TransferSample
 	Status           string
+	FailureReason    string
 	// Whole interface delta, including partial attempts and concurrent traffic.
 	ObservedWireBytes uint64
 	WireReliable      bool
+}
+
+func v65IPerfFailureReason(err error) string {
+	switch {
+	case errors.Is(err, errV65IPerfBusy):
+		return "server-busy"
+	case errors.Is(err, errV65IPerfReset):
+		return "connection-reset"
+	case errors.Is(err, errV65IPerfConnect):
+		return "connect-failed"
+	case errors.Is(err, errV65IPerfPeer):
+		return "tool-reported-error"
+	case errors.Is(err, errV65IPerfMetadata):
+		return "result-metadata-mismatch"
+	case errors.Is(err, errV65IPerfSample):
+		return "sample-counters-invalid"
+	case errors.Is(err, errV65IPerfJSON):
+		return "result-json-invalid"
+	default:
+		return "tool-result-unavailable"
+	}
 }
 
 // v65MeasureThroughput is serial and preserves a successful first direction
@@ -180,8 +202,10 @@ func v65MeasureThroughput(ctx context.Context, t v65Target, lim v65TransferLimit
 			out.Status = "timeout"
 		case errors.Is(err, errV65Warmup):
 			out.Status = "warmup-failed"
+			out.FailureReason = v65IPerfFailureReason(err)
 		case errors.Is(err, errV65Sample):
 			out.Status = "sample-failed"
+			out.FailureReason = v65IPerfFailureReason(err)
 		case err != nil:
 			out.Status = "measurement-failed"
 		case s.Direction != direction || s.ReceivedBytes < lim.MinPayload || s.ReceivedBytes > lim.MaxPayload ||

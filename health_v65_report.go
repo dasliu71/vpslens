@@ -98,6 +98,7 @@ type v65PublicSpeed struct {
 	Carrier           string             `json:",omitempty"`
 	Upload, Download  *v65TransferSample `json:",omitempty"`
 	Status            string
+	FailureReason     string `json:",omitempty"`
 }
 
 func (s v65JobStore) saveEvidence(job v65Job, entry v65Evidence) error {
@@ -211,5 +212,11 @@ func v65SafeThroughput(stage, ordinal int, carrier string, r v65ThroughputResult
 		!slices.Contains([]string{"complete", "not-approved", "traffic-meter-unavailable", "cancelled", "traffic-budget", "site-budget", "timeout", "warmup-failed", "sample-failed", "measurement-failed", "invalid-sample"}, r.Status) {
 		return v65Evidence{}, errors.New("invalid throughput evidence")
 	}
-	return v65Evidence{Stage: stage, Slot: fmt.Sprintf("%02d", ordinal), Speed: &v65PublicSpeed{Carrier: carrier, Upload: r.Upload, Download: r.Download, Status: r.Status, ObservedWireBytes: r.ObservedWireBytes, WireReliable: r.WireReliable}}, nil
+	reason := r.FailureReason
+	if r.Status != "warmup-failed" && r.Status != "sample-failed" || !slices.Contains([]string{
+		"server-busy", "connection-reset", "connect-failed", "tool-reported-error", "result-metadata-mismatch", "sample-counters-invalid", "result-json-invalid", "tool-result-unavailable",
+	}, reason) {
+		reason = ""
+	}
+	return v65Evidence{Stage: stage, Slot: fmt.Sprintf("%02d", ordinal), Speed: &v65PublicSpeed{Carrier: carrier, Upload: r.Upload, Download: r.Download, Status: r.Status, FailureReason: reason, ObservedWireBytes: r.ObservedWireBytes, WireReliable: r.WireReliable}}, nil
 }

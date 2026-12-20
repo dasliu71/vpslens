@@ -22,6 +22,7 @@ import (
 )
 
 type v65LiveConfig struct {
+	RetryContinuation                                        *v65RetryContinuation `json:",omitempty"`
 	Entrances                                                []EntranceRecord
 	Approval                                                 v65Approval
 	RouteTool                                                v65NextTraceInstall
@@ -183,7 +184,7 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 	}
 	history := &v65Panel{store: st, unavailable: "approval-unavailable"}
 	cfg, e := v65OpenLiveConfig(path)
-	if e != nil {
+	if e != nil || cfg.RetryContinuation != nil {
 		return history, nil
 	}
 	workflow, e := v65PrepareLive(ctx, cfg)

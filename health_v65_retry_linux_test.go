@@ -63,3 +63,32 @@ func TestV65RetryReceiptAndSourceAreSingleUse(t *testing.T) {
 		t.Fatal("the normal full-run executor could reuse the consumed receipt")
 	}
 }
+
+func TestV65RetryContinuationOnlyRepeatsProvenFailures(t *testing.T) {
+	var legacy []v65Evidence
+	for i := 1; i <= 8; i++ {
+		legacy = append(legacy, v65Evidence{Stage: 5, Slot: fmt.Sprintf("%02d", i), Speed: &v65PublicSpeed{Status: "warmup-failed"}})
+	}
+	slots, e := v65FailedInternational(v65WorkflowInventory(), legacy)
+	if e != nil {
+		t.Fatal(e)
+	}
+	proof := v65RetrySummary{SourceRun: "isolated", Disposition: "partial", Retried: 8, Complete: 5, WireBytes: 1000}
+	for i := 1; i <= 8; i++ {
+		s := &v65PublicSpeed{Status: "complete", WireReliable: true, Upload: &v65TransferSample{Direction: v65Upload, ReceivedBytes: 200}, Download: &v65TransferSample{Direction: v65Download, ReceivedBytes: 200}}
+		if i == 1 || i == 4 || i == 5 {
+			s.Status = "warmup-failed"
+			s.Upload = nil
+			s.Download = nil
+		}
+		proof.Evidence = append(proof.Evidence, v65Evidence{Stage: 5, Slot: fmt.Sprintf("%02d", i), Speed: s})
+	}
+	left, e := v65RemainingRetrySlots(slots, proof, "isolated")
+	if e != nil || len(left) != 3 || left[0].ordinal != 1 || left[1].ordinal != 4 || left[2].ordinal != 5 {
+		t.Fatalf("unexpected scope %+v %v", left, e)
+	}
+	proof.Evidence[0].Slot = "02"
+	if _, e = v65RemainingRetrySlots(slots, proof, "isolated"); e == nil {
+		t.Fatal("duplicate evidence accepted")
+	}
+}

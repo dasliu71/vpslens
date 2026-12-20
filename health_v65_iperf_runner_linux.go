@@ -176,7 +176,7 @@ func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSi
 			j.Start.TestStart.Bytes != request || j.Start.TestStart.Bidir != 0 || j.Start.TestStart.Blksize != v65IPerfBlock ||
 			j.Start.TestStart.Rate != p.PacingBPS || j.End.Sent.Bytes == 0 || j.End.Sent.Bytes > check.MaxPayload ||
 			len(j.End.Streams) != 1 {
-			return v65TransferSample{}, 0, nil, errV65IPerfOutput
+			return v65TransferSample{}, 0, nil, errV65IPerfMetadata
 		}
 		var rtt *float64
 		if us := j.End.Streams[0].Sender.MeanRTT; us != nil && *us > 0 && *us <= 60_000_000 {

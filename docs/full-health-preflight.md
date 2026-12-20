@@ -102,3 +102,18 @@ route, packet or mainland stages. The local JSON output is separate from the
 original report. A mixed success/failure report does not use this retry:
 older reports do not retain enough private ordering information to identify
 only the failed peers after reordering.
+
+### Isolated international acceptance follow-up
+
+The local `-retry-international` operator command requires a real partial
+source run in a temporary database under `/tmp`. It is not a dashboard command.
+After a first retry ends with both valid and failed stations, one continuation
+may be authorized using a fresh one-use receipt. Keep the first retry's policy
+and final output as root-owned, non-writable-by-others files and add
+`RetryContinuation` to the new private policy with `PriorPolicy`,
+`PriorReport` and `PriorReportSHA256`. Use absolute paths; do not publish these
+files. Preserve the exact station identities and order and the tool digest.
+Only recorded failed stations may run again; successful stations are not
+probed, and prior results remain separate and unchanged. Keep a combined traffic
+reserve. Failure codes distinguish a busy server, reset, connection error and
+invalid result without exposing raw tool text or endpoint identities.
