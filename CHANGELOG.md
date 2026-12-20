@@ -1,6 +1,6 @@
 # Changelog
 
-## 6.3.0 · Pending review / 待复核
+## 6.3.0 · On-demand network health / 手动网络体检
 
 - Manual VPS-origin health reports are separate from monitoring history. The nationwide matrix displays unavailable slots rather than assuming coverage.
 - Optional operator-approved external adapters use fixed addresses, bounded transfer budgets and no default endpoints.

@@ -201,19 +201,20 @@ func summarizeHealthRun(r HealthRun) HealthSummary {
 	return v
 }
 
+func healthOutcome(v HealthSummary) string {
+	switch {
+	case v.Configured == 0 || v.Done == v.Configured && v.Failed == 0:
+		return "complete"
+	case v.Done == v.Failed:
+		return "failed"
+	default:
+		return "partial"
+	}
+}
+
 func settleHealthRun(r *HealthRun) {
 	if r.State == "running" {
-		v := summarizeHealthRun(*r)
-		switch {
-		case v.Configured == 0:
-			r.State = "complete"
-		case v.Done == v.Configured && v.Failed == 0:
-			r.State = "complete"
-		case v.Done == v.Failed:
-			r.State = "failed"
-		default:
-			r.State = "partial"
-		}
+		r.State = healthOutcome(summarizeHealthRun(*r))
 	}
 	normalizeHealthRead(r)
 }
@@ -246,12 +247,10 @@ func normalizeHealthRead(r *HealthRun) {
 		}
 	}
 	r.Stats = summarizeHealthRun(*r)
-	// Old referenced reports classified every cache hit as success.
-	if r.State == "complete" && r.Stats.Failed > 0 {
-		r.State = "partial"
-		if r.Stats.Done == r.Stats.Failed {
-			r.State = "failed"
-		}
+	// A legacy cache hit counted as a pass even in a mixed report.
+	// Re-evaluate derived outcomes only, preserving explicit stop reasons.
+	if r.State == "complete" || r.State == "partial" {
+		r.State = healthOutcome(r.Stats)
 		r.Stats.State = r.State
 	}
 }

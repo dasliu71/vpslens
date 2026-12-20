@@ -1,8 +1,8 @@
 # Network health / 网络体检
 
-This branch is under review. The health report is a manual VPS-origin check; it is neither browser-to-panel speed nor monitoring history. The report records TCP connection times or ICMP echo separately. At most five measurements per destination, no zero substituted for a timeout. Three successful observations are required for a median.
+The VPS runs these checks on demand and stores reports separately from monitoring history. The report records TCP connection times or ICMP echo separately. At most five measurements per destination, no zero substituted for a timeout. A median requires three successful observations. Comparisons require five completed attempts on both sides. Reusing a trace preserves the original observation time and only counts as a pass if the destination replied.
 
-此分支待审。体检是 VPS 主动发起的专项测试，不是浏览器到面板的测速，也不写入长期采样。每个目标最多五次，TCP 建连及 ICMP 分开显示；失败不填零，至少三次成功才计算中位数。
+体检是 VPS 主动发起的专项测试，不是浏览器到面板的测速，也不写入长期采样。每个目标最多五次，TCP 建连及 ICMP 分开显示；失败不填零，至少三次成功才计算中位数。对比双方都要完成五次尝试。引用历史路径时保留原观测时间，只有终点已回复才算通过。
 
 ## Local, operator-owned catalog / 本机配置的目标目录
 
