@@ -55,6 +55,7 @@ func healthMeasure(ctx context.Context, target HealthTarget) HealthSample {
 }
 
 type healthBatch struct {
+	ten     bool
 	measure healthMeasurer
 	// Timing can be reduced only by tests that inject a non-network measurer.
 	gap, starts time.Duration
@@ -98,6 +99,9 @@ func (b healthBatch) run(ctx context.Context, targets []HealthTarget, save func(
 	items := make([]item, len(targets))
 	for i, t := range targets {
 		items[i] = item{target: t, row: HealthMeasurement{ID: t.ID, Province: t.Province, Carrier: t.Carrier, Protocol: t.Protocol, Family: t.Family}}
+		if b.ten {
+			items[i].row.Planned = 10
+		}
 		queue = append(queue, i)
 	}
 	results := make(chan finished, healthParallel)
@@ -139,7 +143,7 @@ func (b healthBatch) run(ctx context.Context, targets []HealthTarget, save func(
 			it.row.Attempts = append(it.row.Attempts, f.sample)
 			summarizeHealth(&it.row)
 			save(it.row)
-			if len(it.row.Attempts) < healthAttempts && ctx.Err() == nil {
+			if len(it.row.Attempts) < it.row.count() && ctx.Err() == nil {
 				it.ready = f.at.Add(b.gap)
 				queue = append(queue, f.i)
 			}
@@ -151,7 +155,7 @@ func (b healthBatch) run(ctx context.Context, targets []HealthTarget, save func(
 		}
 	}
 	for _, it := range items {
-		if len(it.row.Attempts) < healthAttempts {
+		if len(it.row.Attempts) < it.row.count() {
 			it.row.Status = "cancelled"
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				it.row.Status = "timeout"

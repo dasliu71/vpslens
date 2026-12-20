@@ -18,6 +18,7 @@ type HealthSample struct {
 }
 
 type HealthMeasurement struct {
+	Planned                                 int `json:",omitempty"`
 	ID, Province, Carrier, Protocol, Family string
 	Attempts                                []HealthSample
 	Median                                  *float64
@@ -56,8 +57,14 @@ func measureHealthTCP(ctx context.Context, endpoint netip.AddrPort, dial tcpDial
 	}
 }
 
+func (m HealthMeasurement) count() int {
+	if m.Planned == 10 {
+		return 10
+	}
+	return healthAttempts
+}
 func healthMeasurementFinished(m HealthMeasurement) bool {
-	if len(m.Attempts) != healthAttempts {
+	if len(m.Attempts) != m.count() {
 		return false
 	}
 	for _, a := range m.Attempts {
@@ -77,7 +84,7 @@ func summarizeHealth(m *HealthMeasurement) {
 	}
 	m.ValidSamples = len(ok)
 	m.Finished = healthMeasurementFinished(*m)
-	if len(ok) < 3 {
+	if len(ok) < m.count()/2+1 {
 		m.Status = "insufficient"
 		if len(ok) == 0 {
 			m.Status = "failed"

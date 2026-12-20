@@ -5,17 +5,19 @@ import { language } from './language'
 const props = defineProps<{ node: string; nodes: string[] }>()
 const emit = defineEmits<{ back: [] }>()
 type Sample = { MS: number | null; Failure: string }
-type Result = { ID: string; Province: string; Carrier: string; Protocol: string; Family: string; Attempts: Sample[]; Median: number | null; Status: string; Finished?:boolean; ValidSamples?:number }
+type Result = { Planned?:number; ID: string; Province: string; Carrier: string; Protocol: string; Family: string; Attempts: Sample[]; Median: number | null; Status: string; Finished?:boolean; ValidSamples?:number }
 type Network = { Congestion: string; DefaultQueue: string; TCPReceive: string; TCPSend: string }
 type Path = { CacheError?:boolean; Observations?:Path["Trace"][]; ID: string; Mode:string; Source?:string; Status:string; Tier:string; Trace?: { Quality?:import("./client").Quality; Hops?:{TTL:number;Address:string;AS:number;MS:number|null}[]; At?:number; Reached:boolean; Visible:number; Alternate:string; Segment:string; Tail:string; Attempts?: {Method:string; Status:string; Visible:number}[]; LegacyEvidence?:{Source:string;Revision:string}; Reinterpretation?:{InterpretedAt:number; Details:{Entrance:string;Source:string;Revision:string;Conflict:boolean}}; Details?: {International:string; Entrance:string; Access:string; LastVisible?:string; Source:string; Revision?:string; Conflict:boolean} } }
 type ExternalResult={Kind:string;ID:string;Region:string;Status:string;Family?:string;Protocol?:string;MeasuredAt?:number;Mapping?:string;BGP?:{Prefix:string;Origin:number};Speed?:{DownloadBytes:number;UploadBytes:number;DownloadMS:number;UploadMS:number}}
 type Run = { Stats?:{Done:number; Failed:number; Configured:number; Unexecuted?:number; Budget?:number; Unconfirmed?:number}; SelectedIDs?:string[]; Coverage?:{Province:string; Carrier:string}[]; Batch?:string; TargetSet?:string; Paths?:Path[]; External?:ExternalResult[]; ID: string; Mode: string; Family: string; Protocol: string; State: string; Configured: number; CatalogVersion?: string; Started: number; Ended: number; Results: Result[]; Network: Network }
 type Target = { ID: string; Alias: string; Province: string; Carrier: string; Protocol: string; Family: string }
-type Catalog = { ReturnTargets?: {ID:string; Family:string}[]; Remote?:boolean; Ready?:boolean; Queries?:boolean; Bandwidth?:{ID:string;Region:string}[]; Regions: string[]; Carriers: string[]; Targets: Target[] | null }
+type Catalog = { Directory?:boolean; ReturnTargets?: {ID:string; Family:string}[]; Remote?:boolean; Ready?:boolean; Queries?:boolean; Bandwidth?:{ID:string;Region:string}[]; Regions: string[]; Carriers: string[]; Targets: Target[] | null }
 const t = (zh: string, en: string) => language === 'en' ? en : zh
 const runs = ref<Run[]>([]), selected = ref(''), previous = ref(''), mode = ref('common'), protocol = ref('tcp'), family = ref('IPv4'), ids = ref<string[]>([]), detailID = ref(''), waiting = ref(false), error = ref(''), catalog = ref<Catalog>(), preview = ref('')
 const failedBatch=ref<{node:string; payload:Record<string,unknown>; reason:string}[]>([])
 const peer=ref(''),peerRuns=ref<Run[]>([]),batchNodes=ref<string[]>([])
+const area=ref("JX"),consent=ref(false)
+const directory=computed(()=>!!catalog.value?.Directory&&mode.value==="national"&&protocol.value==="tcp"&&!catalog.value?.Remote)
 const routes = ref('reference'), routeIDs=ref<string[]>([]), queries=ref(false), bandwidth=ref<string[]>([]), acceptBandwidth=ref(false)
 const endpoint = computed(() => '/api/health?node=' + encodeURIComponent(props.node))
 const report = computed(() => runs.value.find(r => r.ID === selected.value) || runs.value[0])
@@ -44,9 +46,9 @@ const expanded=ref<string[]>([])
 const featured=['JX','GD','SH','BJ']
 function toggleGroup(k:string){expanded.value=expanded.value.includes(k)?expanded.value.filter(v=>v!==k):[...expanded.value,k]}
 const visibleRegions=computed(()=>new Set([...featured,...groups.filter(g=>expanded.value.includes(g[0])).flatMap(g=>g[2].split(' '))]))
-function eligible(r?:Result){return !!r && r.Status==='success' && r.Attempts.length===5 && r.Attempts.filter(x=>x.MS!=null).length>=3 && !r.Attempts.some(x=>x.Failure==='cancelled') && r.Finished!==false}
+function eligible(r?:Result){return !!r && r.Status==='success' && r.Attempts.length===(r.Planned||5) && r.Attempts.filter(x=>x.MS!=null).length>(r.Planned||5)/2 && !r.Attempts.some(x=>x.Failure==='cancelled') && r.Finished!==false}
 function resultText(r:Result){
- return eligible(r)&&r.Median!=null ? r.Median.toFixed(1)+' ms' : name(r.Status)+' · '+r.Attempts.length+'/5'
+ return eligible(r)&&r.Median!=null ? r.Median.toFixed(1)+' ms' : name(r.Status)+' · '+r.Attempts.length+'/'+(r.Planned||5)
 }
 function heat(r:Result|undefined){return !r?'empty':!eligible(r)||r.Median==null?'bad':r.Median>=200?'warm':r.Median>=150?'mid':'good'}
 
@@ -91,7 +93,7 @@ async function submit(action:string) {
   }else if(retry){
    await startBatch([{node,payload:{Action:'start',Token:crypto.randomUUID(),RetryOf:id}}],u)
   }else{
-   const options={Action:'start',...(batch?{Batch:batch}:{}),Mode:mode.value,Family:family.value,Protocol:protocol.value,Routes:catalog.value?.Remote||batch?'skip':routes.value,...(!batch&&!catalog.value?.Remote&&routes.value==='deep'?{RouteIDs:[...routeIDs.value]}:{}),External:!batch&&queries.value,Bandwidth:batch?[]:[...bandwidth.value],AcceptBandwidth:!batch&&acceptBandwidth.value,Targets:mode.value==='custom'?[...ids.value]:[]}
+   const options={...(directory.value&&!batch?{UseDirectory:consent.value,Region:area.value}:{}),Action:'start',...(batch?{Batch:batch}:{}),Mode:mode.value,Family:family.value,Protocol:protocol.value,Routes:catalog.value?.Remote||batch?'skip':routes.value,...(!batch&&!catalog.value?.Remote&&routes.value==='deep'?{RouteIDs:[...routeIDs.value]}:{}),External:!batch&&queries.value,Bandwidth:batch?[]:[...bandwidth.value],AcceptBandwidth:!batch&&acceptBandwidth.value,Targets:mode.value==='custom'?[...ids.value]:[]}
    await startBatch(nodes.map(n=>({node:n,payload:{...options,Token:crypto.randomUUID()}})),u)
 
   }
@@ -136,7 +138,7 @@ function delta(r:Result) {
 watch([()=>props.node,()=>report.value?.ID],()=>{detailID.value='';deleteKey.value=undefined;previewKey.value=undefined;preview.value=''})
 watch(peer,async(n)=>{previous.value='';peerRuns.value=[];if(!n||demo)return;try{const rs=await api<Run[]>('/api/health?node='+encodeURIComponent(n));if(peer.value===n)peerRuns.value=rs}catch{}})
 watch(()=>props.node,()=>{runs.value=[];selected.value='';previous.value='';catalog.value=undefined;detailID.value='';ids.value=[];expanded.value=[];batchNodes.value=[];failedBatch.value=[];peer.value='';peerRuns.value=[];queries.value=false;bandwidth.value=[];acceptBandwidth.value=false;routes.value='reference';error.value='';if(mounted)void reload(true)})
-watch([mode,protocol,family],()=>{ids.value=[];routeIDs.value=[];batchNodes.value=[]})
+watch([mode,protocol,family,()=>props.node],()=>{consent.value=false;if(routes.value==='matrix'&&!directory.value)routes.value='reference';ids.value=[];routeIDs.value=[];batchNodes.value=[]})
 onMounted(()=>{mounted=true;void reload(true);if(!demo)tick=window.setInterval(()=>{if(!document.hidden)void reload()},2500)})
 onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
 
@@ -172,9 +174,9 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
   <label>{{ t('地址族','Address family') }}<select v-model="family"><option>IPv4</option><option>IPv6</option></select></label>
   <label>{{ t('测量协议','Protocol') }}<select v-model="protocol"><option value="tcp">{{ t('TCP 建连','TCP connect') }}</option><option value="icmp">ICMP</option></select></label>
   <fieldset v-if="mode==='custom'"><legend>{{t('选择已批准目标','Select approved targets')}}</legend><label v-for="x in targets" :key="x.ID"><input v-model="ids" :value="x.ID" type="checkbox">{{x.Alias}}</label><p v-if="!targets.length">{{t('无对应目标','No matching targets')}}</p></fieldset>
-  <label v-if="!catalog?.Remote">{{t('回程路径','Return path')}}<select v-model="routes"><option value="reference">{{t('引用 15 分钟内匹配记录','Reuse matching trace within 15 min')}}</option><option value="skip">{{t('跳过','Skip')}}</option><option value="retest">{{t('逐条检测一次','Measure each once')}}</option><option value="deep" v-if="catalog?.ReturnTargets?.length">{{t('选点深测（每点三次）','Deep check (three runs per target)')}}</option></select></label>
+  <label v-if="!catalog?.Remote">{{t('回程路径','Return path')}}<select v-model="routes"><option v-if="directory" value="matrix">{{t('四地三网 · TCP + UDP','Four regions · TCP + UDP')}}</option><option value="reference">{{t('引用 15 分钟内匹配记录','Reuse matching trace within 15 min')}}</option><option value="skip">{{t('跳过','Skip')}}</option><option value="retest">{{t('逐条检测一次','Measure each once')}}</option><option value="deep" v-if="catalog?.ReturnTargets?.length">{{t('选点深测（每点三次）','Deep check (three runs per target)')}}</option></select></label>
   <fieldset v-if="!batchNodes.length && routes==='deep' && !catalog?.Remote"><legend>{{t('选择一至两个回程目标','Choose one or two return targets')}}</legend><label v-for="x in catalog?.ReturnTargets?.filter(x=>x.Family===family)" :key="x.ID"><input type="checkbox" :value="x.ID" v-model="routeIDs">{{x.ID}}</label></fieldset>
-  <fieldset v-if="mode==='national'  && nodes.some(x=>x!==node)"><legend>{{t('同批增加节点（仅延迟）','Add nodes to this batch (latency only)')}}</legend>
+  <fieldset v-if="!directory && mode==='national'  && nodes.some(x=>x!==node)"><legend>{{t('同批增加节点（仅延迟）','Add nodes to this batch (latency only)')}}</legend>
    <label v-for="x in nodes.filter(x=>x!==node)" :key="x"><input v-model="batchNodes" type="checkbox" :value="x">{{x}}</label>
    <p>{{t('同批只比较目标、地址族和协议一致且五分钟内启动的报告。','Only compare matching target sets, address families and protocols started within five minutes of each other.') }}</p>
   </fieldset>
@@ -183,8 +185,11 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
    <label v-for="x in catalog?.Bandwidth" :key="x.ID"><input type="checkbox" v-model="bandwidth" :value="x.ID">{{t('带宽','Bandwidth')}} · {{x.ID}}</label>
    <label v-if="bandwidth.length"><input type="checkbox" v-model="acceptBandwidth">{{t('确认每个端点下载 4 MiB、上传 1 MiB（另计协议开销）','Confirm 4 MiB download + 1 MiB upload per endpoint (plus protocol overhead)')}}</label>
   </fieldset>
-  <p>{{ t('由 VPS 发起。仅对已批准目标发包，每个端点最多 5 次。','The VPS sends up to 5 probes per approved endpoint.') }}</p>
-  <button type="submit" :disabled="waiting || (mode==='custom' && !ids.length) || (!batchNodes.length && routes==='deep' && (routeIDs.length<1 || routeIDs.length>2)) || (!!bandwidth.length && !acceptBandwidth)">{{ t('开始体检','Start check') }}</button>
+  <fieldset v-if="directory"><legend>{{t('省级目录 · 31 × 3','Regional directory · 31 × 3')}}</legend>
+<label v-if="routes==='matrix'">{{t('北京、上海、广州及','Beijing, Shanghai, Guangzhou plus')}}<select v-model="area"><option v-for="p in regions.filter(x=>!['BJ','SH','GD'].includes(x))" :key="p" :value="p">{{regionName(p)}}</option></select></label>
+<label><input type="checkbox" v-model="consent">{{t('使用 Zstatic 公开目录做个人连通性测试，目标可见 VPS 出口 IP。仅对通过地址和运营商检查的目标进行 10 次 TCP 建连。地区来自目录，未独立核验。','Use the Zstatic directory for personal connectivity tests. Targets see the VPS IP. Up to 10 TCP connects per validated carrier endpoint. Regions are directory labels.')}}</label>
+</fieldset><p v-else>{{ t('由 VPS 发起。仅对已批准目标发包，每个端点最多 5 次。','The VPS sends up to 5 probes per approved endpoint.') }}</p>
+  <button type="submit" :disabled="waiting || (directory&&!consent) || (mode==='national'&&!directory&&!targets.some(x=>x.Province)) || (mode==='custom' && !ids.length) || (!batchNodes.length && routes==='deep' && (routeIDs.length<1 || routeIDs.length>2)) || (!!bandwidth.length && !acceptBandwidth)">{{ t('开始体检','Start check') }}</button>
  </form>
  <p v-if="catalog?.Remote && !catalog?.Ready">{{t('此 Agent 尚未启用体检。既有监控不受影响。','This agent has not enabled health checks. Monitoring is unchanged.')}}</p>
  <div v-if="running" role="status"><p>{{ t('关掉页面后继续。','This keeps running after the page closes.') }} {{running.Stats?.Done ?? running.Results.filter(x=>x.Attempts.length===5).length}} / {{running.Stats?.Configured ?? running.Configured}}</p><button :disabled="waiting" @click="submit('cancel')">{{t('停止并保留','Stop and keep results')}}</button></div>
@@ -209,7 +214,8 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
   </table></div>
   <ul v-else><li v-for="r in report.Results" :key="r.ID"><button class="link" @click="detailID=r.ID">{{r.ID}} · {{resultText(r)}} <small v-if="delta(r)">{{delta(r)}}</small></button></li></ul></template>
   <aside>
-   <section v-if="details && tab<2" aria-live="polite"><h3>{{details.ID}} · {{name(details.Status)}}</h3><p>{{details.Attempts.length}}/5 · {{t('有效样本','Valid samples')}} {{details.ValidSamples ?? details.Attempts.filter(a=>a.MS!=null).length}}<span v-if="details.Median!=null"> · {{t('中位数','Median')}} {{details.Median.toFixed(1)}} ms</span></p><p>{{sampleStats(details)}}</p><ol><li v-for="(a,i) in details.Attempts" :key="i">{{a.MS==null?name(a.Failure):a.MS.toFixed(1)+' ms'}}</li></ol><button @click="detailID=''">{{t('关闭详情','Close details')}}</button></section>
+   <section v-if="details && tab<2" aria-live="polite"><h3>{{details.ID}} · {{name(details.Status)}}</h3><p>{{details.Attempts.length}}/{{details.Planned||5}} · {{t('有效样本','Valid samples')}} {{details.ValidSamples ?? details.Attempts.filter(a=>a.MS!=null).length}}<span v-if="details.Median!=null"> · {{t('中位数','Median')}} {{details.Median.toFixed(1)}} ms</span></p><p>{{sampleStats(details)}}</p><ol><li v-for="(a,i) in details.Attempts" :key="i">{{a.MS==null?name(a.Failure):a.MS.toFixed(1)+' ms'}}</li></ol><button @click="detailID=''">{{t('关闭详情','Close details')}}</button></section>
+<p v-if="tab===2&&report.Paths?.some(x=>x.Mode==='matrix')">{{t('四地三网 · 实际执行','Regional routes · executed')}} {{report.Paths.filter(x=>x.Source==='live').length}} / 24</p>
 <p v-if="tab===2&&!report.Paths?.length">{{t('本次未测回程','No routes measured')}}</p><template v-if="tab===0||tab===2">   <h3 v-if="report.Paths?.length">{{t('回程线路','Return routes')}}</h3>
    <details v-for="x in report.Paths" :key="x.ID"><summary>{{x.ID}} <b v-if="x.Trace?.Quality">{{x.Trace.Quality.Transit}} → {{x.Trace.Quality.Line}}</b> · {{name(x.Status)}} <span v-if="x.Source==='history'">{{t('引用历史','Reused history')}}<template v-if="x.Trace?.At"> · {{stamp(x.Trace.At)}}</template></span> <span v-if="x.Tier && !x.Trace?.Quality">{{x.Tier.endsWith('gia')?t('疑似 CN2 GIA','Suspected CN2 GIA'):t('疑似 CN2 GT','Suspected CN2 GT')}}</span></summary>
 <p v-if="x.CacheError">{{t('写入日常记录失败','Could not cache trace')}}</p>

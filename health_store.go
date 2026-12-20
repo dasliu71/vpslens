@@ -63,7 +63,7 @@ func updateHealth(db *sql.DB, node string, r HealthRun) error {
 	if e != nil {
 		return e
 	}
-	if len(body) > 256*1024 {
+	if len(body) > 512*1024 {
 		return errors.New("health result too large")
 	}
 	res, e := db.Exec("UPDATE health_runs SET payload=? WHERE node=? AND id=?", body, node, r.ID)

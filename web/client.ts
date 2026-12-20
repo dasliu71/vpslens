@@ -119,6 +119,7 @@ export async function api<T>(path: string, payload?: unknown): Promise<T> {
             body: JSON.stringify(payload),
           }),
     })
+    if(r.status===422 && path.startsWith('/api/health?')) throw Error(language==='zh'?'无匹配目标，请检查目录、地址族、DNS 和运营商。未占用冷却。':'No matching targets. Check catalog, IP family, DNS and carrier. No cooldown used.')
     if (r.status === 401) window.dispatchEvent(new Event('locked'))
     if (!r.ok)
       throw Error(
