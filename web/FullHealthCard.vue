@@ -69,6 +69,8 @@ function speedStatus(value:string){
     case 'timeout':return t('检测超时','Timed out')
     case 'cancelled':return t('已停止','Stopped')
     case 'invalid-sample':return t('有效采样不足','Insufficient sample')
+    case 'warmup-failed':return t('预热未完成','Warm-up failed')
+    case 'sample-failed':return t('正式采样未达标','Measurement sample failed')
     case 'domestic-unavailable':return t('未测：无可用国内站点','Not tested: no available mainland sites')
     default:return t('测速失败','Measurement failed')
   }

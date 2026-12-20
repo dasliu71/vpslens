@@ -20,3 +20,20 @@ func TestV65IPerfValidatesPeerDirectionAndEffectiveSample(t *testing.T) {
 		}
 	}
 }
+
+func TestV65IPerfZeroReceivedIsOnlyAllowedForWarmup(t *testing.T) {
+	target, lim := v65SampleFixture()
+	// A short accepted TCP transfer can have client sender bytes while the
+	// independent server reports zero received. This is not a valid sample.
+	const fixture = `{"start":{"connected":[{"remote_host":"1.1.1.1","remote_port":5201}],"test_start":{"protocol":"TCP","num_streams":1,"omit":0,"reverse":0}},"end":{"sum_sent":{"bytes":131072},"sum_received":{"bytes":0,"seconds":0.296739}}}`
+	if sample, e := v65DecodeIPerfPhase([]byte(fixture), target, v65Upload, lim, true); e != nil || sample.ReceivedBytes != 0 {
+		t.Fatalf("warm-up should retain the observed zero, not invent receipt: %+v %v", sample, e)
+	}
+	if _, e := v65DecodeIPerf([]byte(fixture), target, v65Upload, lim); e == nil {
+		t.Fatal("zero received accepted as a measured sample")
+	}
+	const missing = `{"start":{"connected":[{"remote_host":"1.1.1.1","remote_port":5201}],"test_start":{"protocol":"TCP","num_streams":1,"omit":0,"reverse":0}},"end":{"sum_sent":{"bytes":131072}}}`
+	if _, e := v65DecodeIPerfPhase([]byte(missing), target, v65Upload, lim, true); e == nil {
+		t.Fatal("missing receiver record accepted even for warm-up")
+	}
+}

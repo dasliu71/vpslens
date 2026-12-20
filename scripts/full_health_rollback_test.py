@@ -125,9 +125,18 @@ def main():
         with sqlite3.connect(db_file) as db:
             db.executescript(schema_for_candidate())
             assert db.execute('SELECT count(*) FROM health_full_runs').fetchone()==(0,)
+            job = 'fixture-interrupted-2026'
+            db.execute('INSERT INTO health_full_runs(id,stamp,updated,stage,done,total,bytes,state) VALUES (?,?,?,?,?,?,?,?)',
+                       (job, now-50, now-49, 1, 1, 1, 4096, 'running'))
+            db.execute('INSERT INTO health_full_evidence(run_id,stage,slot,body) VALUES(?,?,?,?)',
+                       (job, 1, 'local', json.dumps({'Stage':1,'Slot':'local','Local':{'MTU':1500}})))
         with service(options.candidate,root,p):
             assert_history()
-            assert json.load(opener.open(base+'/api/health/full',timeout=3)) == {'Ready':False}
+            with opener.open(base+'/api/health/full?id='+job+'&report=1',timeout=3) as response:
+                report = json.load(response)
+            assert report['Ready'] is False and report['Unavailable'] == 'approval-unavailable', report
+            assert report['Run']['State'] == 'interrupted' and report['Run']['Bytes'] == 4096, report
+            assert report['Evidence'][0]['Local']['MTU'] == 1500, report
             assert hash_file(key)==digests[1]
         with sqlite3.connect(db_file) as db:
             assert db.execute('PRAGMA integrity_check').fetchone() == ('ok',)

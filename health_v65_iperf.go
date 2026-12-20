@@ -10,6 +10,14 @@ import (
 // Decode iPerf3 JSON from an independently vetted runner. No tool output,
 // cookies, server text or endpoint addresses are returned to the caller.
 func v65DecodeIPerf(raw []byte, t v65Target, direction v65Direction, limit v65TransferLimits) (v65TransferSample, error) {
+	return v65DecodeIPerfPhase(raw, t, direction, limit, false)
+}
+
+// A warm-up is not an effective receive sample. Some servers report zero
+// received bytes for short finite transfers even though the client sent
+// payload. Accept this observation only for warm-up; the caller additionally
+// verifies the actual sender byte count and deducts it from the budget.
+func v65DecodeIPerfPhase(raw []byte, t v65Target, direction v65Direction, limit v65TransferLimits, warmup bool) (v65TransferSample, error) {
 	rejected := errors.New("iperf3 did not return a valid in-budget TCP sample")
 	if len(raw) == 0 || len(raw) > 1<<20 || (direction != v65Upload && direction != v65Download) {
 		return v65TransferSample{}, rejected
@@ -29,7 +37,7 @@ func v65DecodeIPerf(raw []byte, t v65Target, direction v65Direction, limit v65Tr
 			} `json:"test_start"`
 		}
 		End struct {
-			Received struct {
+			Received *struct {
 				Bytes   uint64
 				Seconds float64
 			} `json:"sum_received"`
@@ -54,8 +62,10 @@ func v65DecodeIPerf(raw []byte, t v65Target, direction v65Direction, limit v65Tr
 		return v65TransferSample{}, rejected
 	}
 	received := result.End.Received
-	if received.Bytes < limit.MinPayload || received.Bytes > limit.MaxPayload ||
-		received.Seconds < limit.MinDuration.Seconds() || received.Seconds > limit.Timeout.Seconds() || received.Seconds <= 0 {
+	if received == nil || received.Bytes > limit.MaxPayload ||
+		received.Seconds < 0 || received.Seconds > limit.Timeout.Seconds() ||
+		(!warmup && (received.Bytes == 0 || received.Bytes < limit.MinPayload ||
+			received.Seconds <= 0 || received.Seconds < limit.MinDuration.Seconds())) {
 		return v65TransferSample{}, rejected
 	}
 	return v65TransferSample{

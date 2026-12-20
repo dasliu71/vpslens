@@ -140,7 +140,7 @@ func (a *v65IPerfAdapter) measurePinned(ctx context.Context, t v65Target, p v65I
 
 func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSite, d v65Direction, l v65TransferLimits) (v65TransferSample, error) {
 	fmtU := func(v uint64) string { return strconv.FormatUint(v, 10) }
-	measure := func(request uint64, check v65TransferLimits) (v65TransferSample, uint64, *float64, error) {
+	measure := func(request uint64, check v65TransferLimits, warmup bool) (v65TransferSample, uint64, *float64, error) {
 		args := []string{"-4", "-c", t.Address.String(), "-p", fmtU(uint64(t.Port)), "-J", "-P", "1", "-n", fmtU(request), "-l", fmtU(v65IPerfBlock), "-b", fmtU(p.PacingBPS), "--connect-timeout", "2000", "-i", "0.25"}
 		if d == v65Download {
 			args = append(args, "-R")
@@ -149,7 +149,7 @@ func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSi
 		if e != nil {
 			return v65TransferSample{}, 0, nil, e
 		}
-		sample, e := v65DecodeIPerf(raw, t, d, check)
+		sample, e := v65DecodeIPerfPhase(raw, t, d, check, warmup)
 		if e != nil {
 			return v65TransferSample{}, 0, nil, e
 		}
@@ -188,21 +188,19 @@ func (a *v65IPerfAdapter) runPair(ctx context.Context, t v65Target, p v65IPerfSi
 	// A warm-up phase is a separate finite invocation. Its larger actual
 	// sender/receiver total, not the requested -n, reduces the sample budget.
 	warmLimit := l
-	warmLimit.MinPayload = 1
-	warmLimit.MinDuration = 0
 	warmLimit.MaxPayload = l.MaxPayload - p.SampleRequest - v65IPerfBlock
-	warm, sentWarm, _, e := measure(p.WarmupRequest, warmLimit)
+	warm, sentWarm, _, e := measure(p.WarmupRequest, warmLimit, true)
 	if e != nil {
-		return v65TransferSample{}, e
+		return v65TransferSample{}, errors.Join(errV65Warmup, e)
 	}
 	remaining := l.MaxPayload - max(warm.ReceivedBytes, sentWarm)
 	if remaining < p.SampleRequest+v65IPerfBlock {
 		return v65TransferSample{}, errV65SiteCap
 	}
 	l.MaxPayload = remaining
-	sample, sent, rtt, e := measure(p.SampleRequest, l)
+	sample, sent, rtt, e := measure(p.SampleRequest, l, false)
 	if e != nil {
-		return v65TransferSample{}, e
+		return v65TransferSample{}, errors.Join(errV65Sample, e)
 	}
 	sample.IPerf = &v65IPerfEvidence{
 		ToolVersion: a.Tool.version, PacingBPS: p.PacingBPS, WarmupRequested: p.WarmupRequest,

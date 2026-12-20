@@ -19,6 +19,8 @@ type v65WireReservation interface {
 
 var errV65SiteCap = errors.New("site wire or payload budget reached")
 var errV65SiteMeter = errors.New("site wire meter unavailable")
+var errV65Warmup = errors.New("bounded warm-up failed")
+var errV65Sample = errors.New("effective sample failed")
 
 type v65Direction uint8
 
@@ -176,6 +178,10 @@ func v65MeasureThroughput(ctx context.Context, t v65Target, lim v65TransferLimit
 			out.Status = "cancelled"
 		case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(runErr, context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 			out.Status = "timeout"
+		case errors.Is(err, errV65Warmup):
+			out.Status = "warmup-failed"
+		case errors.Is(err, errV65Sample):
+			out.Status = "sample-failed"
 		case err != nil:
 			out.Status = "measurement-failed"
 		case s.Direction != direction || s.ReceivedBytes < lim.MinPayload || s.ReceivedBytes > lim.MaxPayload ||

@@ -208,7 +208,7 @@ func v65SafeRoute(row v65RouteResult) (v65Evidence, error) {
 func v65SafeThroughput(stage, ordinal int, carrier string, r v65ThroughputResult) (v65Evidence, error) {
 	if stage != 4 && stage != 5 || ordinal < 1 || ordinal > 10 ||
 		stage == 4 && !slices.Contains(healthCarriers, carrier) || stage == 5 && carrier != "" ||
-		!slices.Contains([]string{"complete", "not-approved", "traffic-meter-unavailable", "cancelled", "traffic-budget", "site-budget", "timeout", "measurement-failed", "invalid-sample"}, r.Status) {
+		!slices.Contains([]string{"complete", "not-approved", "traffic-meter-unavailable", "cancelled", "traffic-budget", "site-budget", "timeout", "warmup-failed", "sample-failed", "measurement-failed", "invalid-sample"}, r.Status) {
 		return v65Evidence{}, errors.New("invalid throughput evidence")
 	}
 	return v65Evidence{Stage: stage, Slot: fmt.Sprintf("%02d", ordinal), Speed: &v65PublicSpeed{Carrier: carrier, Upload: r.Upload, Download: r.Download, Status: r.Status, ObservedWireBytes: r.ObservedWireBytes, WireReliable: r.WireReliable}}, nil
