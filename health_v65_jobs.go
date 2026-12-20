@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -19,7 +20,12 @@ const v65JobTable = `CREATE TABLE IF NOT EXISTS health_full_runs (
 	rev INTEGER NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX IF NOT EXISTS health_full_one_running
-	ON health_full_runs (state) WHERE state='running';`
+	ON health_full_runs (state) WHERE state='running';
+CREATE TABLE IF NOT EXISTS health_full_guard_stop (
+	run_id TEXT PRIMARY KEY,
+	reason TEXT NOT NULL CHECK(reason IN ('interface-budget','counter-invalid','counter-unavailable')),
+	last_bytes TEXT NOT NULL
+);`
 
 type v65Job struct {
 	ID                      string
@@ -28,6 +34,8 @@ type v65Job struct {
 	Bytes                   uint64
 	State                   string
 	Revision                int64
+	StopReason              string `json:",omitempty"`
+	StopInterfaceBytes      string `json:",omitempty"`
 }
 
 type v65JobStore struct{ db *sql.DB }
@@ -56,6 +64,10 @@ func (s v65JobStore) setProgress(previous v65Job, stage, done, total int, used u
 }
 
 func (s v65JobStore) finish(previous v65Job, state string, at time.Time) error {
+	return s.finishWithGuard(previous, state, at, nil)
+}
+
+func (s v65JobStore) finishWithGuard(previous v65Job, state string, at time.Time, guard *v65GuardStop) error {
 	switch state {
 	case "complete":
 		if previous.Stage != 3 || previous.Total == 0 || previous.Done != previous.Total {
@@ -65,9 +77,22 @@ func (s v65JobStore) finish(previous v65Job, state string, at time.Time) error {
 	default:
 		return errors.New("invalid full check status")
 	}
-	res, err := s.db.Exec(`UPDATE health_full_runs SET state=?,updated=max(updated,?),ended=max(updated,?),rev=rev+1
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE health_full_runs SET state=?,updated=max(updated,?),ended=max(updated,?),rev=rev+1
 		WHERE id=? AND rev=? AND state='running'`, state, at.Unix(), at.Unix(), previous.ID, previous.Revision)
-	return v65RequireWrite(res, err)
+	if err := v65RequireWrite(res, err); err != nil {
+		return err
+	}
+	if guard != nil {
+		if _, err := tx.Exec(`INSERT INTO health_full_guard_stop(run_id,reason,last_bytes) VALUES(?,?,?)`, previous.ID, guard.reason, strconv.FormatUint(guard.last, 10)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func v65RequireWrite(res sql.Result, err error) error {
@@ -86,14 +111,14 @@ func v65RequireWrite(res sql.Result, err error) error {
 
 func (s v65JobStore) read(id string) (v65Job, error) {
 	var out v65Job
-	query := `SELECT id, stamp, updated, ended, stage, done, total, bytes, state, rev FROM health_full_runs`
+	query := `SELECT id, stamp, updated, ended, stage, done, total, bytes, state, rev, coalesce(reason,''), coalesce(last_bytes,'') FROM health_full_runs LEFT JOIN health_full_guard_stop ON id=run_id`
 	var row *sql.Row
 	if id == "" {
-		row = s.db.QueryRow(query + ` ORDER BY stamp DESC, rowid DESC LIMIT 1`)
+		row = s.db.QueryRow(query + ` ORDER BY stamp DESC, health_full_runs.rowid DESC LIMIT 1`)
 	} else {
 		row = s.db.QueryRow(query+` WHERE id=?`, id)
 	}
-	err := row.Scan(&out.ID, &out.Started, &out.Updated, &out.Ended, &out.Stage, &out.Done, &out.Total, &out.Bytes, &out.State, &out.Revision)
+	err := row.Scan(&out.ID, &out.Started, &out.Updated, &out.Ended, &out.Stage, &out.Done, &out.Total, &out.Bytes, &out.State, &out.Revision, &out.StopReason, &out.StopInterfaceBytes)
 	return out, err
 }
 

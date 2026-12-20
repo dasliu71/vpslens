@@ -55,3 +55,24 @@ func TestV65ApprovalDoesNotTreatMissingOrStalePermissionsAsReady(t *testing.T) {
 		})
 	}
 }
+
+func TestV65InterfaceCeilingRequiresBoundedLocalOverride(t *testing.T) {
+	now := time.Now().UTC()
+	a := v65ApprovalFixture(now)
+	for _, limit := range []uint64{0, 95, 96, 128, 256, 257, ^uint64(0)} {
+		a.InterfaceGuardMiB = limit
+		valid := limit == 0 || limit >= 96 && limit <= 256
+		if a.valid(now) != valid {
+			t.Fatalf("limit %d accepted=%v, want %v", limit, a.valid(now), valid)
+		}
+		if valid {
+			want := limit << 20
+			if limit == 0 {
+				want = v65DiagnosticLimit
+			}
+			if a.plan().Budget != want {
+				t.Fatalf("limit %d, plan got %d", limit, a.plan().Budget)
+			}
+		}
+	}
+}

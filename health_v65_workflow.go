@@ -10,6 +10,15 @@ import (
 var errV65WorkflowNotReady = errors.New("full check needs an approved inventory and verified traffic meter")
 var errV65TrialStop = errors.New("full check stopped: wire budget or meter")
 
+// A latched guard error carries only safe diagnostics, never raw meter errors.
+type v65GuardStop struct {
+	reason string
+	last   uint64
+}
+
+func (s *v65GuardStop) Error() string { return errV65TrialStop.Error() }
+func (s *v65GuardStop) Unwrap() error { return errV65TrialStop }
+
 const v65MinGlobalReserve uint64 = 4 << 20
 
 type v65Workflow struct {
@@ -40,23 +49,34 @@ func (w v65Workflow) prepare() ([3]v65JobStage, error) {
 		return off, errV65WorkflowNotReady
 	}
 	var gate v65TrafficGate
+	var stopped *v65GuardStop
+	var last uint64
 	use := func() (uint64, error) {
+		if stopped != nil {
+			return stopped.last, stopped
+		}
 		current, e := w.meter()
 		if e != nil {
-			gate.Valid = false
-			return 0, errV65TrialStop
+			stopped = &v65GuardStop{"counter-unavailable", last}
+			return last, stopped
 		}
 		n, warn, stop := gate.observe(current)
+		if !gate.Valid {
+			stopped = &v65GuardStop{"counter-invalid", last}
+			return last, stopped
+		}
+		last = n
 		gate.warnOnce(n, warn, w.warning)
-		if !gate.Valid || stop {
-			return n, errV65TrialStop
+		if stop {
+			stopped = &v65GuardStop{"interface-budget", n}
+			return n, stopped
 		}
 		return n, nil
 	}
 	off[0].Run = func(ctx context.Context, publish v65JobProgress, save v65SaveEvidence) error {
 		start, e := w.meter()
 		if e != nil {
-			return errV65TrialStop
+			return &v65GuardStop{"counter-unavailable", 0}
 		}
 		gate = newV65TrafficGate(start, w.plan.Budget, w.reserve)
 		if e = publish(0, 1, 0); e != nil {

@@ -22,6 +22,9 @@ type v65Approval struct {
 
 	NetworkApproved, EgressCounterVerified bool
 
+	// Optional, operator-only ceiling for the shared egress interface.
+	InterfaceGuardMiB uint64
+
 	Measurements []v65ApprovalTarget
 	PacketEcho   v65ApprovalTarget
 }
@@ -50,7 +53,7 @@ func v65ReadLocalApproval(input io.Reader, now time.Time) (v65Approval, error) {
 }
 
 func (a v65Approval) valid(now time.Time) bool {
-	if a.Schema != 3 {
+	if a.Schema != 3 || a.InterfaceGuardMiB != 0 && (a.InterfaceGuardMiB < 96 || a.InterfaceGuardMiB > 256) {
 		return false
 	}
 	if !a.NetworkApproved || !a.EgressCounterVerified ||
@@ -74,7 +77,11 @@ func (a v65Approval) valid(now time.Time) bool {
 }
 
 func (a v65Approval) plan() v65Plan {
-	p := v65Plan{QuotaRemaining: v65DiagnosticLimit, Budget: v65DiagnosticLimit, CounterVerified: a.EgressCounterVerified}
+	limit := v65DiagnosticLimit
+	if a.InterfaceGuardMiB != 0 {
+		limit = a.InterfaceGuardMiB << 20
+	}
+	p := v65Plan{QuotaRemaining: limit, Budget: limit, CounterVerified: a.EgressCounterVerified}
 	for _, entry := range a.Measurements {
 		p.Targets = append(p.Targets, entry.target())
 	}

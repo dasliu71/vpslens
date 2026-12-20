@@ -129,6 +129,7 @@ func (w *v65JobWorker) run(ctx context.Context, id string, stages [3]v65JobStage
 		return
 	}
 	state := "failed"
+	var guard *v65GuardStop
 	defer func() {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			state = "cancelled"
@@ -140,7 +141,7 @@ func (w *v65JobWorker) run(ctx context.Context, id string, stages [3]v65JobStage
 		// before closing it. A persistent DB failure leaves it recoverable
 		// as interrupted; it cannot start another job silently.
 		if latest, e := w.store.read(id); e == nil {
-			_ = w.store.finish(latest, state, time.Now())
+			_ = w.store.finishWithGuard(latest, state, time.Now(), guard)
 		}
 	}()
 	partial := false
@@ -174,6 +175,7 @@ func (w *v65JobWorker) run(ctx context.Context, id string, stages [3]v65JobStage
 			return publishErr
 		}
 		e = stage.Run(ctx, publish, save)
+		errors.As(e, &guard)
 		if errors.Is(e, errV65StagePartial) {
 			partial = true
 			e = nil

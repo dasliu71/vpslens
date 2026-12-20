@@ -133,8 +133,12 @@ func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 	if e = v65CheckEgress(a); e != nil {
 		return zero, e
 	}
+	reserve := v65MinGlobalReserve
+	if a.InterfaceGuardMiB != 0 {
+		reserve = 32 << 20
+	}
 	w := v65Workflow{
-		plan: plan, priority: a.PriorityProvince, reserve: v65MinGlobalReserve, meter: meter, routes: route, routeRevision: routeRevision, entrances: slices.Clone(c.Entrances), warning: v65LogBudgetWarning,
+		plan: plan, priority: a.PriorityProvince, reserve: reserve, meter: meter, routes: route, routeRevision: routeRevision, entrances: slices.Clone(c.Entrances), warning: v65LogBudgetWarning,
 		latencySpacing: 75 * time.Millisecond,
 		basic: func(context.Context) (NetworkSettings, error) {
 			local := readNetworkSettings()
@@ -181,7 +185,7 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 		history.unavailable = "executor-unavailable"
 		return history, nil
 	}
-	return &v65Panel{store: st, worker: &v65JobWorker{store: st, measurementScope: v65LocalMeterScope(), fingerprint: v65LiveFingerprint(cfg, workflow)}, lifetime: ctx, budget: v65DiagnosticLimit,
+	return &v65Panel{store: st, worker: &v65JobWorker{store: st, measurementScope: v65LocalMeterScope(), fingerprint: v65LiveFingerprint(cfg, workflow)}, lifetime: ctx, budget: workflow.plan.Budget,
 		checkReady: func() bool { return cfg.Approval.valid(time.Now()) },
 		prepare: func() ([3]v65JobStage, error) {
 			var no [3]v65JobStage

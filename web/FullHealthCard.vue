@@ -4,7 +4,7 @@ import { paintHealthShare } from './health-share'
 import { api, stamp } from './client'
 import { language } from './language'
 
-type Run = { ID:string; Started:number; Updated:number; Ended:number; Stage:number; Done:number; Total:number; Bytes:number; State:string }
+type Run = { ID:string; Started:number; Updated:number; Ended:number; Stage:number; Done:number; Total:number; Bytes:number; State:string; StopReason?:string; StopInterfaceBytes?:string }
 type Evidence = {
   Stage:number; Slot:string; Local?:{ MTU:number; Congestion?:string; Queue?:string; TCPReceive?:number[]; TCPSend?:number[]; Packet?:{ Protocol:string; IPv4Bytes:number; ExactEcho:boolean; ExactPortUnreachable?:boolean; Loopback:boolean; Status:string } }
   Latency?:{ Province:string; Carrier:string; Stats:{ Median?:number|null; P95?:number|null; Valid:number; Attempts:number; Mean?:number|null; Min?:number|null; Max?:number|null; VariationMS?:number|null; FailureRate?:number|null }}
@@ -13,7 +13,7 @@ type Evidence = {
 type HistoryRow={ID:string; State:string; Started:number; Ended:number; WireBytes:number}
 type Change={Province:string; Carrier:string; MedianMS:number; P95MS:number; FailurePoints:number}
 type Comparison={Available:boolean; Reason:string; Previous?:HistoryRow; Latency?:Change[]}
-type Reply = { Ready:boolean; Unavailable?:string; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
+type Reply = { Ready:boolean; InterfaceCeiling?:number; Unavailable?:string; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
 const demo = __DEMO__
 const emit=defineEmits<{visible:[boolean]}>()
 const state=ref<Reply>()
@@ -103,7 +103,7 @@ function exportReport(){
   // Only the API's redacted numeric evidence; no record identifier,
   // configuration, hostname, authentication data, or client upload.
   const r=selectedReport.value
-  const file=new Blob([JSON.stringify({Schema:1,Started:r.Started,Ended:r.Ended,State:r.State,WireBytes:r.Bytes,Evidence:report.value},null,2)],{type:'application/json'})
+  const file=new Blob([JSON.stringify({Schema:1,Started:r.Started,Ended:r.Ended,State:r.State,WireBytes:r.Bytes,StopReason:r.StopReason,StopInterfaceBytes:r.StopInterfaceBytes,Evidence:report.value},null,2)],{type:'application/json'})
   downloadBlob(file,'vpslens-network-check.json')
 }
 function downloadBlob(file:Blob,name:string){
@@ -168,6 +168,14 @@ function displayState(value?:string){
     default:return ''
   }
 }
+function guardStop(run?:Run) {
+  if (!run?.StopReason) return ''
+  const size=(Number(run.StopInterfaceBytes || 0)/1e6).toFixed(1)
+  return (run.StopReason==='interface-budget'
+    ? t('达到网卡总流量保护阈值，已停止发起探测。','The interface traffic guard stopped new probes.')
+    : t('网卡流量计量异常，已停止发起探测。','Interface accounting failed; new probes were stopped.'))
+    + ' ' + t('最后有效读数（含同期正常业务）：','Last valid reading (includes concurrent traffic): ') + size + ' MB'
+}
 const stateText=computed(()=>displayState(state.value?.Run?.State))
 const endpoint='/api/health/full'
 let timer=0, reading=false
@@ -207,12 +215,13 @@ onUnmounted(()=>{
     <div v-if="active && state?.Run" role="status">
       <p>{{ stages[state.Run.Stage-1] || t('旧版体检','Legacy check') }} · {{ state.Run.Total ? state.Run.Done + '/' + state.Run.Total : t('准备中','Preparing') }}</p>
       <progress v-if="state.Run.Total" :value="state.Run.Done" :max="state.Run.Total" />
-      <p>{{ t('已用双向流量','Traffic used in both directions') }} {{ (state.Run.Bytes/1e6).toFixed(1) }} MB</p>
+      <p>{{ t('网卡双向流量（含同期业务）','Interface traffic (includes concurrent traffic)') }} {{ (state.Run.Bytes/1e6).toFixed(1) }} MB</p>
       <button :disabled="pending" class="link" @click="action('cancel')">{{ t('停止体检','Stop check') }}</button>
     </div>
     <template v-else>
       <p v-if="state?.Run">{{ stamp(state.Run.Ended || state.Run.Started) }} · {{ stateText }}</p>
-      <p v-else>{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
+      <p v-if="state?.Run?.StopReason">{{ guardStop(state.Run) }}</p>
+      <p v-if="!state?.Run">{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
       <button v-if="state?.Run" class="link" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看报告','View report') }}</button>
       <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('尚未配置有效的本机探测目标，历史报告仍可查看。','No valid local diagnostic targets. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
       <button v-if="state?.Ready" :disabled="pending" class="link" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
@@ -244,6 +253,7 @@ onUnmounted(()=>{
           </li></ul>
         </template>
       </details>
+      <p v-if="selectedReport?.StopReason && selectedReport.ID !== state?.Run?.ID">{{ guardStop(selectedReport) }}</p>
       <p v-if="!report?.length">{{ t('这次没有可展示的测量记录。','No measurement records are available for this check.') }}</p>
       <details v-for="(title,index) in stages" v-show="report?.some(row=>row.Stage===index+1)" :key="title">
         <summary>{{ title }}</summary>
@@ -292,6 +302,7 @@ onUnmounted(()=>{
     <dialog ref="confirm" class="health-full-confirm">
       <h3>{{ t('开始完整体检？','Start a full check?') }}</h3>
       <p>{{ t('将访问获准外部端点，可消耗流量并短时影响代理。关闭页面不会中止，回来可查看进度或停止。','This contacts approved external endpoints, uses data and may briefly affect proxy performance. Closing the page will not stop the check.') }}</p>
+      <p v-if="state?.InterfaceCeiling">{{ t('网卡流量保护上限（含同期业务）：','Interface guard ceiling (includes concurrent traffic): ') }}{{ state.InterfaceCeiling/1048576 }} MiB</p>
       <button type="button" class="link" @click="confirm?.close()">{{ t('返回','Back') }}</button>
       <button type="button" class="link" @click="action('start')">{{ t('确认开始','Confirm') }}</button>
     </dialog>

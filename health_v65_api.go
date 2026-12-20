@@ -21,17 +21,22 @@ type v65Panel struct {
 }
 
 type v65PanelState struct {
-	Ready       bool
-	Unavailable string         `json:",omitempty"`
-	Run         *v65Job        `json:",omitempty"`
-	Evidence    []v65Evidence  `json:",omitempty"`
-	Comparison  *v65Comparison `json:",omitempty"`
+	Ready            bool
+	InterfaceCeiling uint64         `json:",omitempty"`
+	Unavailable      string         `json:",omitempty"`
+	Run              *v65Job        `json:",omitempty"`
+	Evidence         []v65Evidence  `json:",omitempty"`
+	Comparison       *v65Comparison `json:",omitempty"`
 }
 
 func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
 	p := s.fullHealth
 	configured := p != nil && p.worker != nil && p.lifetime != nil && p.prepare != nil && p.checkReady != nil && p.budget > 0 && p.budget <= v65TrialMax
 	ready := configured && p.lifetime.Err() == nil && p.checkReady()
+	var ceiling uint64
+	if ready {
+		ceiling = p.budget
+	}
 	reason := ""
 	if !ready && p != nil {
 		reason = p.unavailable
@@ -74,14 +79,14 @@ func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(404)
 				return
 			}
-			jsonOut(w, v65PanelState{Ready: ready, Unavailable: reason})
+			jsonOut(w, v65PanelState{Ready: ready, InterfaceCeiling: ceiling, Unavailable: reason})
 			return
 		}
 		if e != nil {
 			w.WriteHeader(500)
 			return
 		}
-		out := v65PanelState{Ready: ready, Unavailable: reason, Run: &run}
+		out := v65PanelState{Ready: ready, InterfaceCeiling: ceiling, Unavailable: reason, Run: &run}
 		if id != "" && q.Get("report") == "1" {
 			out.Evidence, e = p.store.evidence(run.ID)
 			if e != nil {

@@ -83,3 +83,69 @@ func TestV65WorkflowConnectsStagesAndSavesAllFixtureReportEntries(t *testing.T) 
 }
 
 func slicesCopyV65(in []v65Target) []v65Target { return append([]v65Target(nil), in...) }
+
+func TestV65WorkflowPersistsGuardStopSeparatelyFromProgress(t *testing.T) {
+	for _, reason := range []string{"interface-budget", "counter-invalid", "counter-unavailable"} {
+		t.Run(reason, func(t *testing.T) {
+			db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "guard.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			store := v65JobStore{db}
+			if err := store.initialize(); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := store.start("v65-guard-test-01", time.Now()); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+			var wire atomic.Uint64
+			var calls atomic.Int64
+			var warnings atomic.Int64
+			w := v65Workflow{
+				plan:     v65Plan{Targets: v65WorkflowInventory(), Budget: v65DiagnosticLimit, QuotaRemaining: v65DiagnosticLimit, CounterVerified: true},
+				priority: "JX", reserve: v65MinGlobalReserve,
+				warning: func(uint64) { warnings.Add(1) },
+				meter: func() (v65Meter, error) {
+					n := wire.Load()
+					if n == 1 && reason == "counter-unavailable" {
+						return v65Meter{}, fmt.Errorf("private path")
+					}
+					return v65Meter{RX: n}, nil
+				},
+				basic: func(context.Context) (NetworkSettings, error) { return NetworkSettings{MTU: 1500}, nil },
+				dial:  func(context.Context, string, string) (net.Conn, error) { a, b := net.Pipe(); b.Close(); return a, nil },
+				routes: v65FakeRoute(func(ctx context.Context, a netip.AddrPort, _ string) (v65RouteProbe, error) {
+					calls.Add(1)
+					if reason == "interface-budget" {
+						wire.Store((60 << 20) + 100)
+					} else {
+						wire.Store(1)
+					}
+					<-ctx.Done()
+					return v65RouteProbe{Attempted: true}, ctx.Err()
+				}),
+			}
+			wire.Store(100)
+			stages, err := w.prepare()
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker := v65JobWorker{store: store}
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			worker.run(ctx, "v65-guard-test-01", stages)
+			job, err := store.read("v65-guard-test-01")
+			want := "0"
+			if reason == "interface-budget" {
+				want = "62914560"
+			}
+			if err != nil || job.State != "partial" || job.StopReason != reason || job.StopInterfaceBytes != want || job.Bytes != 0 || calls.Load() != 1 {
+				t.Fatalf("guard %s: %#v %v calls=%d", reason, job, err, calls.Load())
+			}
+			if reason == "interface-budget" && warnings.Load() != 1 {
+				t.Fatal("expected one warning")
+			}
+		})
+	}
+}

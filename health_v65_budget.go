@@ -28,7 +28,11 @@ func (g *v65TrafficGate) observe(v v65Meter) (used uint64, warn, stop bool) {
 		return 0, false, true
 	}
 	used = a + b
-	return used, used >= v65TrialWarn, used >= g.Limit-g.Reserved
+	threshold := v65TrialWarn
+	if stopAt := g.Limit - g.Reserved; stopAt <= threshold {
+		threshold = stopAt * 4 / 5
+	}
+	return used, used >= threshold, used >= g.Limit-g.Reserved
 }
 
 func (g *v65TrafficGate) warnOnce(used uint64, warning bool, notify func(uint64)) {

@@ -18,7 +18,7 @@ Use `-full-health-policy /absolute/path/to/policy.json` or a companion file name
 regular, not a link, and not group/world writable. Keep it private. On Linux the
 structure is:
 
-- `RouteEngine`: `native` for the built-in diagnostic route engine.
+- `RouteEngine`: `linux-native-v1` for the built-in diagnostic route engine.
 - `Approval`: `Schema: 3`, `PriorityProvince` (a supported province code),
   `EgressInterface` (the real outbound interface), `NetworkApproved: true`,
   `EgressCounterVerified: true`, `Measurements`, and `PacketEcho`. Set the
@@ -37,9 +37,14 @@ structure is:
 Verify with `vpslens -validate-full-health -full-health-policy /absolute/path/to/policy.json`
 without sending probes. No targets are provided by default. A missing or
 unusable configuration leaves monitoring and saved reports accessible.
-Approved endpoints see the VPS source address. A fixed interface guard limits
-incidental traffic and stops if the accounting interface becomes unusable; the
-counter includes concurrent traffic and is not an invoice.
+Approved endpoints see the VPS source address. The interface guard stops on unusable accounting or at the ceiling minus a
+reserve. The counter covers **all** concurrent interface traffic and is not an
+invoice. The default ceiling is 64 MiB with a 4 MiB reserve. Operators on busy
+shared interfaces can set the optional private `Approval.InterfaceGuardMiB`
+integer (96–256); it leaves a 32 MiB reserve. A higher ceiling does not change
+the number of probes, authorize bandwidth measurement, or alter billing.
+Stopped reports distinguish the interface limit from an invalid or unreadable
+counter and show the last valid observation separately from saved progress.
 
 Candidate schemas 1 and 2 are not runnable. Migrate the private target
 configuration to schema 3; discard bandwidth endpoints, alternate speed ports,
