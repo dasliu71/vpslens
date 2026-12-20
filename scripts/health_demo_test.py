@@ -16,7 +16,7 @@ with sync_playwright() as p:
             card.get_by_text("模拟报告，不发起探测。").wait_for()
             assert not card.get_by_role("button", name="开始完整体检").count()
             card.get_by_role("button", name="最新报告").click()
-            card.get_by_text("三网回程", exact=True).wait_for()
+            card.get_by_role("table",name="四地延迟与回程推断").wait_for()
             page.goto(source + "#health")
             page.get_by_role("heading", name="网络体检").wait_for()
             assert page.locator("tbody tr").count() == 31
@@ -37,7 +37,7 @@ with sync_playwright() as p:
         page.goto(source + "#single")
         card = page.locator(".health-full")
         card.get_by_role("button",name="Latest report").click()
-        card.get_by_text("Share and export",exact=True).click()
+        card.get_by_role("button",name="Share report",exact=True).click()
         assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
         page.goto(source + "#health")
         page.get_by_role("heading", name="Network health").wait_for()

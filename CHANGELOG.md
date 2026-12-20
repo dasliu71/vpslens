@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.5.2 · Four-region latest report / 四地简版最新报告
+
+- Present Beijing, Shanghai, Jiangxi and Guangdong latency and inferred routes in one mobile-friendly latest-report table. Keep the underlying probes, history and detailed evidence unchanged.
+- 最新报告合并四地延迟与回程推断，实际统计 TCP／UDP 终点确认；不改探测、历史和详情。
+
 ## 6.5.1 · Mobile controls and report clarity / 手机操作与报告显示
 
 - Show daily-style inferred route labels in new full-check reports, without mixing TCP and UDP or relabeling old reports. Group mobile check actions by state, confirm stop, and give the dashboard and report controls distinct touch targets.

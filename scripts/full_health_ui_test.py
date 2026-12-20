@@ -46,6 +46,19 @@ with tempfile.TemporaryDirectory() as tmp:
                             {"Stage":3,"Slot":"JX/telecom/tcp","Route":{"Province":"JX","Carrier":"telecom","Protocol":"tcp","Status":"reached","Reached":True,"Visible":12,"AS":[4134,4809,4837,9808,58453,58807,23911,13335,1239,3356],"Hops":[{"TTL":1,"AS":4134,"RTTMS":3.5}],"Access":"163","Backbone":"CN2 clues","Quality":{"Transit":"AS4134","Raw":"CN2GIA","Line":"CN2GT","EntryTTL":2,"EntryAS":4809,"Approximate":False}}},
                             {"Stage":3,"Slot":"JX/telecom/udp","Route":{"Province":"JX","Carrier":"telecom","Protocol":"udp","Status":"unconfirmed","Reached":False,"Visible":1,"Hops":[{"TTL":1,"AS":4134}]}},
                         ]
+                        rows=data["Evidence"]
+                        for pi,province in enumerate(("BJ","SH","JX","GD","ZJ","SC")):
+                            for ci,carrier in enumerate(("telecom","unicom","mobile")):
+                                if (province,carrier) in (("JX","telecom"),("GD","mobile")): continue
+                                rows.append({"Stage":2,"Slot":f"{province}/{carrier}","Latency":{"Province":province,"Carrier":carrier,"Stats":{"Median":130+pi*5+ci*1.7,"Valid":18,"Attempts":20}}})
+                        def route_row(p,c,proto,status,raw="",conflict=False):
+                            r={"Province":p,"Carrier":c,"Protocol":proto,"Status":status,"Reached":status in ("reached","endpoint-only"),
+                                "Visible":0 if status=="not-run" else 4,"ConflictingEvidence":conflict}
+                            if raw: r["Quality"]={"Transit":"AS1299","Raw":raw,"Line":raw}
+                            return {"Stage":3,"Slot":f"{p}/{c}/{proto}","Route":r}
+                        rows.extend([route_row("BJ","telecom","tcp","reached","CN2GIA"),route_row("BJ","telecom","udp","unconfirmed","163"),
+                                     route_row("SH","unicom","tcp","unconfirmed","163",True),route_row("SH","unicom","udp","endpoint-only","CMI"),
+                                     route_row("GD","mobile","tcp","not-run"),route_row("SC","telecom","tcp","reached","4837")])
                     route.fulfill(json=data)
                     return
                 payload=route.request.post_data_json
@@ -100,8 +113,39 @@ with tempfile.TemporaryDirectory() as tmp:
                     return buttons.every((a,i) => a.height >= 44 && a.width >= 44 && a.top === buttons[0].top && buttons.slice(i+1).every(
                       b => a.right + 9 <= b.left));
                 }"""), width
+            if options.screenshots: run["State"]="complete"
             card.get_by_role("button",name="最新报告").click()
-            assert card.get_by_role("heading",name="最新体检报告").evaluate("(el)=>el===document.activeElement")
+            latest=page.get_by_role("dialog",name="网络体检")
+            latest.wait_for()
+            assert latest.get_by_role("heading").evaluate("(el)=>el===document.activeElement")
+            matrix=latest.get_by_role("table")
+            assert matrix.locator("tbody th").all_text_contents()==["北京","上海","江西","广东"]
+            assert matrix.locator("thead th").all_text_contents()==["地区","电信","联通","移动"]
+            assert latest.get_by_text("延迟采样 199/220",exact=True).count()==1
+            assert latest.get_by_text("TCP 终点确认 2/3",exact=True).count()==1
+            assert latest.get_by_text("UDP 终点确认 1/3",exact=True).count()==1
+            assert matrix.locator("tbody tr").first.get_by_text("TCP CN2 GIA").count()==1
+            assert matrix.locator("tbody tr").first.get_by_text("UDP 163").count()==1
+            assert matrix.locator("tbody tr").nth(1).locator("td").nth(1).get_by_text("未确认").count()==1
+            assert matrix.locator("tbody tr").last.locator("td").last.get_by_text("—",exact=True).count()==1
+            assert not matrix.get_by_text("浙江",exact=False).count() and not matrix.get_by_text("四川",exact=False).count()
+            for scheme in ("light","dark"):
+                page.emulate_media(color_scheme=scheme)
+                for width in [320,375,390,430,850,1440]:
+                    page.set_viewport_size({"width":width,"height":900})
+                    assert latest.evaluate("(e)=>e.scrollWidth<=e.clientWidth"), (scheme,width)
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (scheme,width)
+                    assert matrix.evaluate("""e=>{
+                        const head=[...e.tHead.rows[0].cells].map(x=>x.getBoundingClientRect().left);
+                        return [...e.tBodies[0].rows].every(r=>[...r.cells].every((c,i)=>Math.abs(c.getBoundingClientRect().left-head[i]) < 0.5));
+                    }"""), (scheme,width)
+            if options.screenshots:
+                page.emulate_media(color_scheme="light")
+                page.set_viewport_size({"width":390,"height":844})
+                latest.screenshot(path=options.screenshots/"VPSLens-最新报告-手机.png")
+                page.set_viewport_size({"width":1440,"height":900})
+                latest.screenshot(path=options.screenshots/"VPSLens-最新报告-电脑.png")
+            latest.get_by_role("button",name="检测详情").click()
             card.get_by_text("三网回程",exact=True).click()
             card.get_by_text("已到达 · 12 可见跳").wait_for()
             card.get_by_text("算法推断 · AS4134 → CN2GIA").wait_for()
@@ -109,13 +153,13 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not card.get_by_text("CN2GT", exact=False).count()
             card.get_by_text("查看脱敏逐跳证据").first.click()
             card.get_by_text("TTL 1 · AS4134 · 3.5 ms").wait_for()
-            card.get_by_text("与可比较的上次记录对照",exact=True).click()
+            latest.get_by_role("button",name="历史对比",exact=True).click()
             card.get_by_text("本次未完成，不计算差值。").wait_for()
-            card.get_by_text("分享和导出",exact=True).click()
+            latest.get_by_role("button",name="分享报告",exact=True).click()
             with page.expect_download() as downloaded:
                 card.get_by_role("button",name="保存脱敏 JSON").click()
             file=json.loads(pathlib.Path(downloaded.value.path()).read_text())
-            assert file["State"]=="cancelled" and len(file["Evidence"])==4
+            assert file["State"]==run["State"] and len(file["Evidence"])==26
             assert file["Evidence"][2]["Route"]["Quality"]["Raw"]=="CN2GIA"
             assert "Quality" not in file["Evidence"][3]["Route"]
             assert "ID" not in file and run["ID"] not in json.dumps(file)
@@ -125,11 +169,17 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.get_by_role("button",name="保存长图").click()
             assert pathlib.Path(image.value.path()).read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
             page.get_by_role("button",name="关闭预览").click()
+            latest.get_by_role("button",name="关闭",exact=True).click()
+            assert not latest.is_visible()
             card.get_by_role("button",name="体检历史").click()
             card.get_by_text("只看北京时间 20–23 点").wait_for()
             card.get_by_role("button",name="近 30 天").click()
             assert card.get_by_role("button",name="近 30 天").get_attribute("aria-pressed")=="true"
-            card.locator(".health-full-history li").wait_for()
+            history_record=card.locator(".health-full-history li button").first
+            history_record.wait_for()
+            history_record.click()
+            assert not latest.is_visible()
+            card.get_by_text("三网回程",exact=True).wait_for()
             for scheme in ["light","dark"]:
                 page.emulate_media(color_scheme=scheme)
                 for width in [320,375,390,430]:

@@ -4,18 +4,20 @@ import { paintHealthShare } from './health-share'
 import { api, stamp, type Quality } from './client'
 import { routeQualityText } from './route-quality'
 import { language } from './language'
+import LatestHealthReport from './LatestHealthReport.vue'
 
 type Run = { ID:string; Started:number; Updated:number; Ended:number; Stage:number; Done:number; Total:number; Bytes:number; State:string; StopReason?:string; StopInterfaceBytes?:string }
 type Evidence = {
   Stage:number; Slot:string; Local?:{ MTU:number; Congestion?:string; Queue?:string; TCPReceive?:number[]; TCPSend?:number[]; Packet?:{ Protocol:string; IPv4Bytes:number; ExactEcho:boolean; ExactPortUnreachable?:boolean; Loopback:boolean; Status:string } }
   Latency?:{ Province:string; Carrier:string; Stats:{ Median?:number|null; P95?:number|null; Valid:number; Attempts:number; Mean?:number|null; Min?:number|null; Max?:number|null; VariationMS?:number|null; FailureRate?:number|null }}
-  Route?:{ Province:string; Carrier:string; Protocol:string; Status:string; Reached:boolean; Visible:number; Quality?:Quality; AS?: number[]; Access?:string; Backbone?:string; EntranceVerified?:boolean; ConflictingEvidence?:boolean; Hops?:{ TTL:number; AS?:number; RTTMS?:number }[] }
+  Route?:{ Province:string; Carrier:string; Protocol:string; Status:string; Reached:boolean; Visible:number; At?:number; Quality?:Quality; AS?: number[]; Access?:string; Backbone?:string; EntranceVerified?:boolean; ConflictingEvidence?:boolean; Hops?:{ TTL:number; AS?:number; RTTMS?:number }[] }
 }
 type HistoryRow={ID:string; State:string; Started:number; Ended:number; WireBytes:number}
 type Change={Province:string; Carrier:string; MedianMS:number; P95MS:number; FailurePoints:number}
 type Comparison={Available:boolean; Reason:string; Previous?:HistoryRow; Latency?:Change[]}
 type Reply = { Ready:boolean; InterfaceCeiling?:number; Unavailable?:string; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
 const demo = __DEMO__
+defineProps<{nodeName?:string}>()
 const emit=defineEmits<{visible:[boolean]}>()
 const state=ref<Reply>()
 const visible=computed(()=>!!(state.value?.Ready || state.value?.Run || state.value?.Unavailable))
@@ -30,6 +32,9 @@ const imageReady=ref(false)
 const message=ref('')
 const report=ref<Evidence[]>()
 const reportHeading=ref<HTMLElement>()
+const reportSurface=ref<HTMLElement>()
+const latestMode=ref(false)
+const reportPane=ref('')
 const expanded=ref(false)
 const selectedReport=ref<Run>()
 const reportChange=ref<Comparison>()
@@ -62,7 +67,7 @@ function routeStatus(value:string){
     default: return t('无逐跳证据','No visible hop evidence')
   }
 }
-async function openReport(id:string,moveFocus=true){
+async function openReport(id:string,moveFocus=true,latest=false){
   const seq=++sequence
   message.value=''
   try{
@@ -71,21 +76,34 @@ async function openReport(id:string,moveFocus=true){
     report.value=(result.Evidence ?? []).filter(row=>row.Stage>=1 && row.Stage<=3)
     selectedReport.value=result.Run
     reportChange.value=result.Comparison
+    if(moveFocus||latestMode.value!==latest) reportPane.value=''
+    latestMode.value=latest
     expanded.value=true
+    await nextTick()
+    if(seq!==sequence) return
+    const dialog=reportSurface.value
+    if(latest && dialog instanceof HTMLDialogElement && !dialog.open) dialog.showModal()
     if(moveFocus){
-      await nextTick()
-      if(seq===sequence && reportHeading.value){
-        reportHeading.value.focus({preventScroll:true})
-        reportHeading.value.scrollIntoView({block:'nearest'})
-      }
+      const heading=latest?dialog?.querySelector<HTMLElement>('#health-latest-title'):reportHeading.value
+      heading?.focus({preventScroll:true})
+      if(!latest) heading?.scrollIntoView({block:'nearest'})
     }
   }catch{if(seq===sequence)message.value=t('报告暂不可读','Could not read report')}
 }
 function toggleReport(){
   const id=state.value?.Run?.ID
-  if(expanded.value && selectedReport.value?.ID===id) {++sequence;expanded.value=false;return}
-  if(id) void openReport(id)
+  if(expanded.value && latestMode.value && selectedReport.value?.ID===id) { closeLatest(); return }
+  if(id) void openReport(id,true,true)
 }
+function closeLatest(){
+  if(!latestMode.value||!expanded.value) return
+  ++sequence
+  expanded.value=false
+  reportPane.value=''
+  void nextTick(()=>document.querySelector<HTMLElement>('[aria-controls="health-full-report"]')?.focus({preventScroll:true}))
+}
+function selectPane(pane:string){reportPane.value=reportPane.value===pane?'':pane}
+
 async function loadHistory(){
   const seq=++historySequence
   try{
@@ -99,7 +117,7 @@ function toggleHistory(){
 }
 watch([peak,days],()=>{
   if(showHistory.value) void loadHistory()
-  if(expanded.value && selectedReport.value) void openReport(selectedReport.value.ID,false)
+  if(expanded.value && selectedReport.value) void openReport(selectedReport.value.ID,false,latestMode.value)
 })
 function delta(value:number){return (value>0?'+':'')+value.toFixed(1)}
 function diffReason(reason?:string){
@@ -263,11 +281,18 @@ onUnmounted(()=>{
         </li>
       </ul>
     </div>
-    <div v-if="expanded && selectedReport" id="health-full-report" class="health-full-report">
-      <h3 ref="reportHeading" tabindex="-1">{{ selectedReport.ID===state?.Run?.ID ? t('最新体检报告','Latest check report') : t('历史体检报告','Past check report') }}</h3>
-      <p>{{ t('报告时间','Report time') }} · {{ stamp(selectedReport.Ended || selectedReport.Started) }}</p>
-      <p v-if="selectedReport?.StopReason && selectedReport.ID !== state?.Run?.ID">{{ guardStop(selectedReport) }}</p>
-      <p v-if="!report?.length">{{ t('这次没有可展示的测量记录。','No measurement records are available for this check.') }}</p>
+    <component v-if="expanded && selectedReport" :is="latestMode?'dialog':'div'" ref="reportSurface" id="health-full-report" class="health-full-report"
+      :class="{'health-full-latest':latestMode}" :aria-labelledby="latestMode?'health-latest-title':undefined" @cancel.prevent="closeLatest">
+      <LatestHealthReport v-if="latestMode" :evidence="report" :node="nodeName||''" :time="stamp(selectedReport.Ended||selectedReport.Started)"
+        :state="displayState(selectedReport.State)" :pane="reportPane" :can-compare="!!reportChange" :can-share="!!report?.length" @pane="selectPane" @close="closeLatest" />
+      <template v-else>
+        <h3 ref="reportHeading" tabindex="-1">{{ selectedReport.ID===state?.Run?.ID ? t('最新体检报告','Latest check report') : t('历史体检报告','Past check report') }}</h3>
+        <p>{{ t('报告时间','Report time') }} · {{ stamp(selectedReport.Ended || selectedReport.Started) }}</p>
+        <p v-if="selectedReport?.StopReason && selectedReport.ID !== state?.Run?.ID">{{ guardStop(selectedReport) }}</p>
+        <p v-if="!report?.length">{{ t('这次没有可展示的测量记录。','No measurement records are available for this check.') }}</p>
+      </template>
+      <div v-show="!latestMode || reportPane==='detail'" :class="{'health-full-latest-pane':latestMode}">
+      <p v-if="latestMode && selectedReport.StopReason">{{ guardStop(selectedReport) }}</p>
       <details v-for="stage in [3,2,1]" v-show="report?.some(row=>row.Stage===stage)" :key="stage">
         <summary>{{ stages[stage-1] }}</summary>
         <ul>
@@ -305,7 +330,8 @@ onUnmounted(()=>{
           </li>
         </ul>
       </details>
-      <details v-if="reportChange">
+      </div>
+      <details v-if="reportChange" v-show="!latestMode || reportPane==='compare'" :open="latestMode ? true : undefined" :class="{'health-full-latest-pane':latestMode}">
         <summary>{{ t('与可比较的上次记录对照','Compare with prior matching run') }}</summary>
         <p v-if="!reportChange.Available">{{ diffReason(reportChange.Reason) }}</p>
         <template v-else>
@@ -315,14 +341,14 @@ onUnmounted(()=>{
           </li></ul>
         </template>
       </details>
-      <details v-if="report?.length">
+      <details v-if="report?.length" v-show="!latestMode || reportPane==='share'" :open="latestMode ? true : undefined" :class="{'health-full-latest-pane':latestMode}">
         <summary>{{ t('分享和导出','Share and export') }}</summary>
         <div class="health-full-pair health-full-export">
           <button class="health-full-control" @click="previewImage">{{ t('预览脱敏长图','Preview redacted image') }}</button>
           <button class="health-full-control" @click="exportReport">{{ t('保存脱敏 JSON','Save redacted JSON') }}</button>
         </div>
       </details>
-    </div>
+    </component>
     <p v-if="message" role="status">{{ message }}</p>
     <dialog ref="imagePreview" class="health-full-image" aria-labelledby="health-full-image-label">
       <h3 id="health-full-image-label">{{ t('脱敏长图预览','Redacted image preview') }}</h3>
@@ -394,6 +420,8 @@ onUnmounted(()=>{
 .health-full-report summary::-webkit-details-marker { display:none }
 .health-full-report summary::after { content:''; width:7px; height:7px; border-inline-end:2px solid var(--muted); border-block-start:2px solid var(--muted); rotate:45deg; flex:none }
 .health-full-report details[open] > summary::after { rotate:135deg }
+.health-full-latest { width:min(calc(100% - 1.25rem), 65rem); max-height:92dvh; margin:auto; padding:clamp(12px,3vw,24px); border:1px solid var(--line); border-radius:18px; background:var(--paper); overflow-x:hidden }
+.health-full-latest-pane { margin-top:12px }
 .health-full-confirm { width:min(calc(100% - 2rem),24rem) }
 .health-full-image { width:min(calc(100% - 2rem),38rem); max-height:85dvh }
 .health-full-image-scroll { max-height:52dvh; overflow:auto }
