@@ -61,3 +61,22 @@ func TestReuseFromManualRun(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestNearOriginTransit(t *testing.T) {
+	fast, far, other := 2.0, 97.0, 102.0
+	h := []Hop{{TTL: 2, Address: "114.114.114.0/24", AS: 4134, MS: &fast}, {TTL: 3, Address: "59.43.1.0/24", MS: &far}, {TTL: 4, Address: "59.43.2.0/24", MS: &other}}
+	if q := qualityLabel(h); q.EntryTTL != 3 || q.Line != "CN2GIA" || !q.Approximate {
+		t.Fatal(q)
+	}
+	for _, x := range []*float64{nil, &fast} {
+		h[2].MS = x
+		if q := qualityLabel(h); q.Line != "163" {
+			t.Fatal(q)
+		}
+	}
+	h[2].MS = &other
+	h[2].TTL = 6
+	if q := qualityLabel(h); q.Line != "163" {
+		t.Fatal(q)
+	}
+}

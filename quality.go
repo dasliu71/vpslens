@@ -73,6 +73,16 @@ func qualityLabel(hops []Hop) *QualityLabel {
 			entry = i
 		}
 	}
+	// An overseas PoP can use an address registered in mainland China.
+	// Only shift a near-origin 163 estimate across a sustained latency step
+	// with two consecutive CN2 observations. A single slow reply is insufficient.
+	if entry >= 0 && entry+2 < len(hops) && as[entry] == 4134 && as[entry+1] == 4809 && as[entry+2] == 4809 {
+		a, b, c := hops[entry], hops[entry+1], hops[entry+2]
+		if a.MS != nil && b.MS != nil && c.MS != nil && *a.MS > 0 && *a.MS <= 5 &&
+			b.TTL == a.TTL+1 && c.TTL == b.TTL+1 && *b.MS-*a.MS >= 60 && *c.MS-*a.MS >= 60 {
+			entry++
+		}
+	}
 	if entry >= 0 && as[entry] == 17676 {
 		entry++
 	}
