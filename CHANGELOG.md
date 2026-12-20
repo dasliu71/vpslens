@@ -2,8 +2,8 @@
 
 ## Unreleased / 尚未发布
 
-- Show daily-style inferred route labels in new full-check reports, without mixing TCP and UDP or relabeling old reports. Give each mobile report action its own touch target.
-- 新体检沿用日常回程的线路推断，TCP、UDP 独立显示，不反推旧报告；手机体检按钮各自独立。
+- Show daily-style inferred route labels in new full-check reports, without mixing TCP and UDP or relabeling old reports. Group mobile check actions by state, confirm stop, and give the dashboard and report controls distinct touch targets.
+- 新体检沿用日常回程的线路推断，TCP、UDP 独立显示，不反推旧报告；手机体检按状态区分主按钮，停止前确认，报告和历史使用整行触区。
 
 ## 6.5.0 · On-demand network diagnostics / 按需网络体检
 

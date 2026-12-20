@@ -15,7 +15,7 @@ with sync_playwright() as p:
             card = page.locator(".health-full")
             card.get_by_text("模拟报告，不发起探测。").wait_for()
             assert not card.get_by_role("button", name="开始完整体检").count()
-            card.get_by_role("button", name="查看报告").click()
+            card.get_by_role("button", name="查看最新报告").click()
             card.get_by_text("三网回程", exact=True).wait_for()
             page.goto(source + "#health")
             page.get_by_role("heading", name="网络体检").wait_for()
@@ -31,9 +31,14 @@ with sync_playwright() as p:
             page.locator(".health-full").get_by_text("模拟报告，不发起探测。").wait_for()
             assert not external, external
             page.close()
-    for width in (320, 390, 1024):
+    for width in (320, 375, 390, 430, 1024):
         page = browser.new_page(viewport={"width": width, "height": 800}, locale="en-US", offline=True)
         page.add_init_script("localStorage.setItem('vpslens.lang','en')")
+        page.goto(source + "#single")
+        card = page.locator(".health-full")
+        card.get_by_role("button",name="View latest report").click()
+        card.get_by_text("Share and export",exact=True).click()
+        assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
         page.goto(source + "#health")
         page.get_by_role("heading", name="Network health").wait_for()
         assert page.locator("tbody td").count() == 93

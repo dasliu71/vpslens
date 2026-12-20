@@ -1335,3 +1335,21 @@ header .updated + .eventsbtn {
     margin: 0;
   }
 }
+
+
+/* Match the check card's touch targets without changing the desktop layout. */
+@media (max-width: 839px) {
+  .grid > section { margin-bottom: 14px }
+  .grid .dashboard-card-head { flex-wrap: wrap; column-gap: 8px; row-gap: 2px; min-height: 44px }
+  .grid .dashboard-card-head h2 { min-width: 0 }
+  .grid .dashboard-card-action {
+    flex: none; min-height: 44px; min-width: 44px; padding: 6px 10px;
+    border: 1px solid var(--line); border-radius: 11px;
+  }
+  .grid .dashboard-card-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+  .grid .dashboard-card-action:active { background: var(--track) }
+  .grid .network .probe, .grid .routes summary { min-height: 44px }
+}
+@media (max-width: 400px) {
+  .grid .network .dashboard-card-head small { display: block; flex-basis: 100%; order: 3; text-align: start }
+}

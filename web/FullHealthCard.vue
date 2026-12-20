@@ -22,11 +22,14 @@ const visible=computed(()=>!!(state.value?.Ready || state.value?.Run || state.va
 watch(visible,show=>emit("visible",show))
 const pending=ref(false)
 const confirm=ref<HTMLDialogElement>()
+const stopConfirm=ref<HTMLDialogElement>()
+let stopRunId: string | undefined
 const imagePreview=ref<HTMLDialogElement>()
 const shareCanvas=ref<HTMLCanvasElement>()
 const imageReady=ref(false)
 const message=ref('')
 const report=ref<Evidence[]>()
+const reportHeading=ref<HTMLElement>()
 const expanded=ref(false)
 const selectedReport=ref<Run>()
 const reportChange=ref<Comparison>()
@@ -59,7 +62,7 @@ function routeStatus(value:string){
     default: return t('无逐跳证据','No visible hop evidence')
   }
 }
-async function openReport(id:string){
+async function openReport(id:string,moveFocus=true){
   const seq=++sequence
   message.value=''
   try{
@@ -69,6 +72,13 @@ async function openReport(id:string){
     selectedReport.value=result.Run
     reportChange.value=result.Comparison
     expanded.value=true
+    if(moveFocus){
+      await nextTick()
+      if(seq===sequence && reportHeading.value){
+        reportHeading.value.focus({preventScroll:true})
+        reportHeading.value.scrollIntoView({block:'nearest'})
+      }
+    }
   }catch{if(seq===sequence)message.value=t('报告暂不可读','Could not read report')}
 }
 function toggleReport(){
@@ -89,7 +99,7 @@ function toggleHistory(){
 }
 watch([peak,days],()=>{
   if(showHistory.value) void loadHistory()
-  if(expanded.value && selectedReport.value) void openReport(selectedReport.value.ID)
+  if(expanded.value && selectedReport.value) void openReport(selectedReport.value.ID,false)
 })
 function delta(value:number){return (value>0?'+':'')+value.toFixed(1)}
 function diffReason(reason?:string){
@@ -186,13 +196,18 @@ async function refresh(){
   try {state.value=await api<Reply>(endpoint)} catch {if (state.value) message.value=t('暂时无法读取进度','Could not read progress')}
   finally {reading=false}
 }
+function requestStop(){
+  stopRunId=state.value?.Run?.ID
+  if(active.value && stopRunId) stopConfirm.value?.showModal()
+}
 async function action(kind:'start'|'cancel'){
   if (pending.value) return
-  const id=kind==='start' ? crypto.randomUUID() : state.value?.Run?.ID
-  if (!id) return
+  const id=kind==='start' ? crypto.randomUUID() : stopRunId
+  if (!id || (kind==='cancel' && (!active.value || id!==state.value?.Run?.ID))) return
   pending.value=true
   message.value=''
   confirm.value?.close()
+  stopConfirm.value?.close()
   try {await api(endpoint,{Action:kind,ID:id,Confirm:kind==='start'})}
   catch {message.value=t('请求未确认，正在重新读取进度','Request not confirmed; reloading progress')}
   finally {pending.value=false;await refresh()}
@@ -211,59 +226,54 @@ onUnmounted(()=>{
 
 <template>
   <section v-if="visible" class="card health-full" aria-labelledby="health-full-title">
-    <h2 id="health-full-title">{{ t('网络体检','Network check') }}</h2>
+    <div class="row health-full-heading">
+      <h2 id="health-full-title"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 4v5c0 4.5-4 7.7-8 9-4-1.3-8-4.5-8-9V7l8-4Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>{{ t('网络体检','Network check') }}</h2>
+      <span v-if="active || stateText" class="pill health-full-status" :class="{quiet:!active && state?.Run?.State!=='complete'}">{{ active ? t('进行中','Running') : stateText }}</span>
+    </div>
     <small v-if="demo">{{ t('模拟报告，不发起探测。','Simulated report; no probes are sent.') }}</small>
     <div v-if="active && state?.Run" role="status">
       <p>{{ stages[state.Run.Stage-1] || t('旧版体检','Legacy check') }} · {{ state.Run.Total ? state.Run.Done + '/' + state.Run.Total : t('准备中','Preparing') }}</p>
       <progress v-if="state.Run.Total" :value="state.Run.Done" :max="state.Run.Total" />
       <p>{{ t('网卡双向流量（含同期业务）','Interface traffic (includes concurrent traffic)') }} {{ (state.Run.Bytes/1e6).toFixed(1) }} MB</p>
-      <button :disabled="pending" class="link" @click="action('cancel')">{{ t('停止体检','Stop check') }}</button>
+      <p class="health-full-note">{{ t('关闭页面也会继续运行。','The check keeps running if you close this page.') }}</p>
+      <div class="health-full-stop"><button :disabled="pending" class="health-full-control health-full-danger" @click="requestStop">{{ t('停止本次体检','Stop this check') }}</button></div>
     </div>
     <template v-else>
-      <p v-if="state?.Run">{{ stamp(state.Run.Ended || state.Run.Started) }} · {{ stateText }}</p>
+      <p v-if="state?.Run" class="health-full-note">{{ t('最近一次','Last check') }} · {{ stamp(state.Run.Ended || state.Run.Started) }}</p>
       <p v-if="state?.Run?.StopReason">{{ guardStop(state.Run) }}</p>
       <p v-if="!state?.Run">{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
       <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('尚未配置有效的本机探测目标，历史报告仍可查看。','No valid local diagnostic targets. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
     </template>
     <div v-if="state?.Run || state?.Ready" class="health-full-actions">
-      <button v-if="state?.Run && !active" class="link" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看报告','View report') }}</button>
-      <button v-if="state?.Ready && !active" :disabled="pending" class="link health-full-start" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
-      <button v-if="state?.Run" class="link" :aria-expanded="showHistory" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
+      <button v-if="state?.Run && !active" class="health-full-control health-full-primary" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" aria-controls="health-full-report" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看最新报告','View latest report') }}</button>
+      <button v-if="!state?.Run && state?.Ready" :disabled="pending" class="health-full-control health-full-primary" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
+      <div v-if="state?.Run" class="health-full-pair">
+        <button v-if="state?.Ready && !active" :disabled="pending" class="health-full-control health-full-outline" @click="confirm?.showModal()">{{ t('开始新体检','Start a new check') }}</button>
+        <button class="health-full-control" :aria-expanded="showHistory" aria-controls="health-full-history" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
+      </div>
     </div>
-    <div v-if="showHistory" class="health-full-history">
-      <label>{{ t('时间范围','History window') }}
-        <select v-model.number="days"><option :value="7">{{ t('近 7 天','Last 7 days') }}</option><option :value="30">{{ t('近 30 天','Last 30 days') }}</option></select>
-      </label>
-      <label><input type="checkbox" v-model="peak"> {{ t('北京时间 20–23 时','20:00–23:00 Beijing time') }}</label>
+    <div v-if="showHistory" id="health-full-history" class="health-full-history">
+      <h3>{{ t('体检历史','Check history') }}</h3>
+      <div class="health-full-pair" role="group" :aria-label="t('时间范围','History window')">
+        <button v-for="n in [7,30]" :key="n" class="health-full-control" :aria-pressed="days===n" @click="days=n">{{ t('近 '+n+' 天','Last '+n+' days') }}</button>
+      </div>
+      <label class="health-full-control health-full-filter"><input type="checkbox" v-model="peak"> {{ t('只看北京时间 20–23 点','Only 20:00–23:00 Beijing time') }}</label>
       <p v-if="history && !history.length">{{ t('这段时间没有体检记录。','No checks in this window.') }}</p>
       <ul v-else>
         <li v-for="entry in history" :key="entry.ID">
-          <button class="link" @click="openReport(entry.ID)">{{ stamp(entry.Ended || entry.Started) }} · {{ displayState(entry.State) }}</button>
+          <button class="health-full-control health-full-history-row" @click="openReport(entry.ID)"><span>{{ stamp(entry.Ended || entry.Started) }}</span><span>{{ displayState(entry.State) }} <span aria-hidden="true">›</span></span></button>
         </li>
       </ul>
     </div>
-    <div v-if="expanded && selectedReport" class="health-full-report">
+    <div v-if="expanded && selectedReport" id="health-full-report" class="health-full-report">
+      <h3 ref="reportHeading" tabindex="-1">{{ selectedReport.ID===state?.Run?.ID ? t('最新体检报告','Latest check report') : t('历史体检报告','Past check report') }}</h3>
       <p>{{ t('报告时间','Report time') }} · {{ stamp(selectedReport.Ended || selectedReport.Started) }}</p>
-      <div v-if="report?.length" class="health-full-actions">
-        <button class="link" @click="previewImage">{{ t('预览脱敏长图','Preview redacted image') }}</button>
-        <button class="link" @click="exportReport">{{ t('保存脱敏 JSON','Save redacted JSON') }}</button>
-      </div>
-      <details v-if="reportChange">
-        <summary>{{ t('与可比较的上次记录对照','Compare with prior matching run') }}</summary>
-        <p v-if="!reportChange.Available">{{ diffReason(reportChange.Reason) }}</p>
-        <template v-else>
-          <p v-if="reportChange.Previous">{{ stamp(reportChange.Previous.Ended) }}</p>
-          <ul><li v-for="r in reportChange.Latency" :key="r.Province+'/'+r.Carrier">
-            {{ regionName(r.Province) }} · {{ carrierName(r.Carrier) }} · {{ t('中位数','Median') }} {{ delta(r.MedianMS) }} ms · P95 {{ delta(r.P95MS) }} ms · {{ t('失败率变化','Failure-rate change') }} {{ delta(r.FailurePoints) }} pp
-          </li></ul>
-        </template>
-      </details>
       <p v-if="selectedReport?.StopReason && selectedReport.ID !== state?.Run?.ID">{{ guardStop(selectedReport) }}</p>
       <p v-if="!report?.length">{{ t('这次没有可展示的测量记录。','No measurement records are available for this check.') }}</p>
-      <details v-for="(title,index) in stages" v-show="report?.some(row=>row.Stage===index+1)" :key="title">
-        <summary>{{ title }}</summary>
+      <details v-for="stage in [3,2,1]" v-show="report?.some(row=>row.Stage===stage)" :key="stage">
+        <summary>{{ stages[stage-1] }}</summary>
         <ul>
-          <li v-for="row in report?.filter(entry=>entry.Stage===index+1)" :key="row.Slot">
+          <li v-for="row in report?.filter(entry=>entry.Stage===stage)" :key="row.Slot">
             <template v-if="row.Local">
               <strong>MTU {{ row.Local.MTU }}</strong>
               <span v-if="row.Local.Congestion || row.Local.Queue">{{ t('拥塞控制','Congestion control') }} {{ row.Local.Congestion || '–' }} · {{ t('队列','Queue') }} {{ row.Local.Queue || '–' }}</span>
@@ -297,39 +307,94 @@ onUnmounted(()=>{
           </li>
         </ul>
       </details>
+      <details v-if="reportChange">
+        <summary>{{ t('与可比较的上次记录对照','Compare with prior matching run') }}</summary>
+        <p v-if="!reportChange.Available">{{ diffReason(reportChange.Reason) }}</p>
+        <template v-else>
+          <p v-if="reportChange.Previous">{{ stamp(reportChange.Previous.Ended) }}</p>
+          <ul><li v-for="r in reportChange.Latency" :key="r.Province+'/'+r.Carrier">
+            {{ regionName(r.Province) }} · {{ carrierName(r.Carrier) }} · {{ t('中位数','Median') }} {{ delta(r.MedianMS) }} ms · P95 {{ delta(r.P95MS) }} ms · {{ t('失败率变化','Failure-rate change') }} {{ delta(r.FailurePoints) }} pp
+          </li></ul>
+        </template>
+      </details>
+      <details v-if="report?.length">
+        <summary>{{ t('分享和导出','Share and export') }}</summary>
+        <div class="health-full-pair health-full-export">
+          <button class="health-full-control" @click="previewImage">{{ t('预览脱敏长图','Preview redacted image') }}</button>
+          <button class="health-full-control" @click="exportReport">{{ t('保存脱敏 JSON','Save redacted JSON') }}</button>
+        </div>
+      </details>
     </div>
     <p v-if="message" role="status">{{ message }}</p>
     <dialog ref="imagePreview" class="health-full-image" aria-labelledby="health-full-image-label">
       <h3 id="health-full-image-label">{{ t('脱敏长图预览','Redacted image preview') }}</h3>
       <p>{{ t('只保存到本地，不会上传。','Saved locally. Nothing is uploaded.') }}</p>
       <div class="health-full-image-scroll"><canvas ref="shareCanvas" /></div>
-      <button class="link" @click="imagePreview?.close()">{{ t('关闭预览','Close preview') }}</button>
-      <button class="link" :disabled="!imageReady" @click="saveImage">{{ t('保存长图','Save image') }}</button>
+      <div class="health-full-pair health-full-dialog-actions">
+        <button autofocus class="health-full-control" @click="imagePreview?.close()">{{ t('关闭预览','Close preview') }}</button>
+        <button class="health-full-control health-full-primary" :disabled="!imageReady" @click="saveImage">{{ t('保存长图','Save image') }}</button>
+      </div>
     </dialog>
-    <dialog ref="confirm" class="health-full-confirm">
-      <h3>{{ t('开始完整体检？','Start a full check?') }}</h3>
+    <dialog ref="confirm" class="health-full-confirm" aria-labelledby="health-full-confirm-label">
+      <h3 id="health-full-confirm-label">{{ t('开始完整体检？','Start a full check?') }}</h3>
       <p>{{ t('将访问获准外部端点，可消耗流量并短时影响代理。关闭页面不会中止，回来可查看进度或停止。','This contacts approved external endpoints, uses data and may briefly affect proxy performance. Closing the page will not stop the check.') }}</p>
       <p v-if="state?.InterfaceCeiling">{{ t('网卡流量保护上限（含同期业务）：','Interface guard ceiling (includes concurrent traffic): ') }}{{ state.InterfaceCeiling/1048576 }} MiB</p>
-      <button type="button" class="link" @click="confirm?.close()">{{ t('返回','Back') }}</button>
-      <button type="button" class="link" @click="action('start')">{{ t('确认开始','Confirm') }}</button>
+      <div class="health-full-pair health-full-dialog-actions">
+        <button autofocus type="button" class="health-full-control" @click="confirm?.close()">{{ t('返回','Back') }}</button>
+        <button type="button" class="health-full-control health-full-primary" @click="action('start')">{{ t('确认开始','Start check') }}</button>
+      </div>
+    </dialog>
+    <dialog ref="stopConfirm" class="health-full-confirm" aria-labelledby="health-full-stop-label">
+      <h3 id="health-full-stop-label">{{ t('停止本次体检？','Stop this check?') }}</h3>
+      <p>{{ t('不再发起新的探测，已完成的结果会保留。','No new probes will run. Completed results are kept.') }}</p>
+      <div class="health-full-pair health-full-dialog-actions">
+        <button autofocus type="button" class="health-full-control" @click="stopConfirm?.close()">{{ t('继续体检','Keep running') }}</button>
+        <button type="button" class="health-full-control health-full-danger" :disabled="pending || !active" @click="action('cancel')">{{ t('确认停止','Stop check') }}</button>
+      </div>
     </dialog>
   </section>
 </template>
 
 <style scoped>
 .health-full { min-width: 0; overflow-wrap: anywhere }
+.health-full-heading { gap: .6rem; min-height: 2.75rem }
+.health-full-status { text-align:center; max-width:54% }
+.health-full-note { color:var(--muted); font-size:.8125rem; margin:.35rem 0 .6rem }
 .health-full progress { width: 100%; max-width: 24rem }
-.health-full-confirm { width: min(calc(100% - 2rem), 24rem); color: inherit }
-.health-full button { min-height: 2.75rem }
-.health-full-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin:.6rem 0; align-items:stretch }
-.health-full-actions .link { min-width:0; max-width:100%; padding:.45rem .8rem; border:1px solid var(--line); border-radius:.65rem; background:var(--bg); text-align:center }
-.health-full-actions .health-full-start { border-color:var(--accent) }
-
-.health-full-image { width:min(calc(100% - 2rem), 38rem); max-height:85dvh }
+.health-full-actions, .health-full-pair { display:grid; gap:10px; align-items:stretch }
+.health-full-actions, .health-full-export, .health-full-dialog-actions { margin-top:12px }
+.health-full-pair { grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr)) }
+.health-full-control, .health-full-report summary {
+  display:flex; align-items:center; justify-content:center; min-inline-size:44px; min-block-size:44px;
+  max-inline-size:100%; border:1px solid var(--line); border-radius:12px; padding:8px 11px;
+  color:var(--fg); background:var(--paper); font:inherit; font-size:.875rem; font-weight:600; text-align:center;
+}
+.health-full-control:focus-visible, .health-full-report summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.health-full-control:active, .health-full-report summary:active { background:var(--track) }
+.health-full-primary { min-block-size:50px; background:#1457c9; color:#fff; border-color:#1457c9 }
+.health-full-primary:active { background:#1649a3 }
+.health-full-outline, .health-full-control[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+.health-full-danger { color:light-dark(#a12732,#ffadb3); background:light-dark(#fff2f2,#442631); border-color:currentColor }
+.health-full-stop { border-top:1px solid var(--line); margin-top:12px; padding-top:12px }
+.health-full-stop button, .health-full-history-row { width:100% }
+.health-full-history, .health-full-report { border-top:1px solid var(--line); margin-top:14px; padding-top:12px }
+.health-full-history h3, .health-full-report h3 { margin-bottom:10px; font-size:.9375rem }
+.health-full-filter, .health-full-history-row { gap:10px; justify-content:flex-start; text-align:left }
+.health-full-filter { margin-top:10px }
+.health-full-history ul { list-style:none; margin:10px 0 0; padding:0; display:grid; gap:10px }
+.health-full-history-row { justify-content:space-between }
+.health-full-history-row span:last-child { color:var(--muted); text-align:end }
+.health-full-report ul { margin:.25rem 0; padding-inline-start:1rem }
+.health-full-report li { margin:.6rem 0 }
+.health-full-report strong, .health-full-report li > span, .health-full-report li > small { display:block }
+.health-full-report details { margin-block:0 10px }
+.health-full-report li details { margin-top:8px }
+.health-full-report summary { cursor:pointer; justify-content:space-between; gap:10px; text-align:start; list-style:none }
+.health-full-report summary::-webkit-details-marker { display:none }
+.health-full-report summary::after { content:''; width:7px; height:7px; border-inline-end:2px solid var(--muted); border-block-start:2px solid var(--muted); rotate:45deg; flex:none }
+.health-full-report details[open] > summary::after { rotate:135deg }
+.health-full-confirm { width:min(calc(100% - 2rem),24rem) }
+.health-full-image { width:min(calc(100% - 2rem),38rem); max-height:85dvh }
 .health-full-image-scroll { max-height:52dvh; overflow:auto }
 .health-full-image canvas { display:block; width:100%; height:auto }
-.health-full-history label { display:block; margin:.4rem 0 }
-.health-full-report ul, .health-full-history ul { margin: .25rem 0; padding-inline-start: 1rem }
-.health-full-report li { margin: .6rem 0 }
-.health-full-report strong, .health-full-report span, .health-full-report small { display:block }
 </style>

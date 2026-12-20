@@ -150,7 +150,7 @@ onUnmounted(() => {
 </script>
 <template>
   <section class="routes">
-    <div class="row">
+    <div class="row dashboard-card-head">
       <h2>
         <svg
           width="18"
@@ -165,7 +165,7 @@ onUnmounted(() => {
           <path d="M8 6h10a3 3 0 0 1 0 6H6a3 3 0 0 0 0 6h10" /></svg
         >{{ tr('回程线路') }}
       </h2>
-      <button class="link" v-if="enabled" :disabled="wait || running" @click="start">
+      <button class="link dashboard-card-action" v-if="enabled" :disabled="wait || running" @click="start">
         {{ wait || running ? tr('检测中') : tr('重新检测') }}</button><small v-else-if="!demo">{{
         tr('未启用')
       }}</small>

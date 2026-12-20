@@ -699,7 +699,7 @@ const detail = computed(() => hist.value?.Probe)
           </div>
         </section>
         <section class="network">
-          <div class="row">
+          <div class="row dashboard-card-head">
             <h2>
               <svg
                 width="18"
@@ -722,7 +722,7 @@ const detail = computed(() => hist.value?.Probe)
             <small>{{
               current?.Checked ? when(current.Checked) + tr(' 检测') : tr('每 60 秒检测')
             }}</small>
-            <button class="link" v-if="probes.length" @click="open('history', probes[0])">
+            <button class="link dashboard-card-action" v-if="probes.length" @click="open('history', probes[0])">
               {{ t('历史曲线', 'History') }} ›
             </button>
           </div>
