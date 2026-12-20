@@ -30,7 +30,7 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-const version = "6.5.0"
+const version = "6.5.1"
 
 type Config struct {
 	fullHealthPolicy  string
