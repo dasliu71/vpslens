@@ -8,6 +8,11 @@ import (
 )
 
 type HealthRun struct {
+	OriginalSet                                       string `json:",omitempty"`
+	Parent                                            string `json:",omitempty"`
+	OriginalIDs, SelectedIDs                          []string
+	Coverage                                          []HealthSlot
+	Stats                                             HealthSummary
 	Batch                                             string                 `json:",omitempty"`
 	TargetSet                                         string                 `json:",omitempty"`
 	External                                          []HealthExternalResult `json:",omitempty"`
@@ -60,7 +65,14 @@ func updateHealth(db *sql.DB, node string, r HealthRun) error {
 	if len(body) > 256*1024 {
 		return errors.New("health result too large")
 	}
-	_, e = db.Exec("UPDATE health_runs SET payload=? WHERE node=? AND id=?", body, node, r.ID)
+	res, e := db.Exec("UPDATE health_runs SET payload=? WHERE node=? AND id=?", body, node, r.ID)
+	if e != nil {
+		return e
+	}
+	n, e := res.RowsAffected()
+	if e == nil && n != 1 {
+		return sql.ErrNoRows
+	}
 	return e
 }
 
@@ -121,6 +133,7 @@ func interruptHealth(db *sql.DB, node string) error {
 				r.Results[i].Status = "interrupted"
 			}
 		}
+		r.Stats = summarizeHealthRun(r)
 		if e := updateHealth(db, node, r); e != nil {
 			return e
 		}
@@ -147,14 +160,59 @@ func healthSummary(db *sql.DB, node string) (HealthSummary, error) {
 	if e = json.Unmarshal(b, &r); e != nil {
 		return HealthSummary{}, e
 	}
+	return summarizeHealthRun(r), nil
+}
+
+type HealthSlot struct{ Province, Carrier string }
+
+func summarizeHealthRun(r HealthRun) HealthSummary {
 	v := HealthSummary{State: r.State, Started: r.Started, Ended: r.Ended, Configured: r.Configured}
-	for _, m := range r.Results {
-		if len(m.Attempts) == healthAttempts || r.State != "running" {
-			v.Done++
-			if m.Status != "success" {
-				v.Failed++
-			}
+	add := func(ok bool) {
+		v.Done++
+		if !ok {
+			v.Failed++
 		}
 	}
-	return v, nil
+	for _, m := range r.Results {
+		if len(m.Attempts) == healthAttempts || r.State != "running" && len(m.Attempts) > 0 {
+			add(m.Status == "success" && len(m.Attempts) == healthAttempts)
+		}
+	}
+	v.Configured += len(r.Paths) + len(r.External)
+	for _, p := range r.Paths {
+		add(p.Status == "reached" || p.Status == "referenced")
+	}
+	for _, x := range r.External {
+		add(x.Status == "success")
+	}
+	return v
+}
+
+func settleHealthRun(r *HealthRun) {
+	if r.State == "running" {
+		v := summarizeHealthRun(*r)
+		switch {
+		case v.Configured == 0:
+			r.State = "complete"
+		case v.Done == v.Configured && v.Failed == 0:
+			r.State = "complete"
+		case v.Done == v.Failed:
+			r.State = "failed"
+		default:
+			r.State = "partial"
+		}
+	}
+	r.Stats = summarizeHealthRun(*r)
+}
+
+func setHealthSelection(r *HealthRun, original, selected []HealthTarget) {
+	for _, t := range original {
+		r.OriginalIDs = append(r.OriginalIDs, t.ID)
+		if t.Province != "" {
+			r.Coverage = append(r.Coverage, HealthSlot{t.Province, t.Carrier})
+		}
+	}
+	for _, t := range selected {
+		r.SelectedIDs = append(r.SelectedIDs, t.ID)
+	}
 }

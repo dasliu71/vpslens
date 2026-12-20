@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -50,4 +51,54 @@ func TestHealthBatchCancellationPreservesSamples(t *testing.T) {
 	if m.Status != "cancelled" || len(m.Attempts) != 1 || m.Attempts[0].MS == nil {
 		t.Fatal(m)
 	}
+}
+
+func TestReviewNationalAllTimeoutsVirtualClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		started := time.Now()
+		var mu sync.Mutex
+		var starts []time.Time
+		var active int
+		perTarget := map[string]time.Time{}
+		var targets []HealthTarget
+		for i := 0; i < 93; i++ {
+			targets = append(targets, HealthTarget{ID: time.Duration(i).String()})
+		}
+		b := healthBatch{gap: healthGap, starts: healthStarts, measure: func(ctx context.Context, target HealthTarget) HealthSample {
+			mu.Lock()
+			now := time.Now()
+			if last := perTarget[target.ID]; !last.IsZero() && now.Sub(last) < 3*time.Second {
+				t.Error("same-target gap lost")
+			}
+			perTarget[target.ID] = now
+			starts = append(starts, now)
+			active++
+			if active > 4 {
+				t.Error("too many active")
+			}
+			mu.Unlock()
+			waitHealth(ctx, 2*time.Second)
+			mu.Lock()
+			active--
+			mu.Unlock()
+			return HealthSample{Failure: "timeout"}
+		}}
+		done := 0
+		b.run(ctx, targets, func(m HealthMeasurement) {
+			if len(m.Attempts) == 5 {
+				done++
+			}
+		})
+		if len(starts) != 465 || done != 93 || time.Since(started) >= 5*time.Minute {
+			t.Fatal(len(starts), done, time.Since(started))
+		}
+		for i := 4; i < len(starts); i++ {
+			if starts[i].Sub(starts[i-4]) < time.Second {
+				t.Fatal("rate exceeded", i)
+			}
+		}
+		t.Logf("93 synthetic targets, 465 full timeouts: %s virtual elapsed", time.Since(started))
+	})
 }

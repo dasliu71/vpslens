@@ -5,25 +5,34 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 )
 
 type healthLease struct {
-	Claimed                                          bool
+	Claimed, Progress                                bool
 	Run, Mode, Family, Protocol, CatalogVersion, Set string
 	IDs                                              []string
 	Expires                                          int64
 }
+type healthCheckpoint struct {
+	Run string
+	Row HealthMeasurement
+}
+
 type remoteHealth struct {
 	lease    healthLease
+	progress bool
+	contact  int64
 	assembly healthAssembly
 }
 type agentHealthControl struct {
@@ -52,9 +61,11 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Version int
-		Claim   string
-		Chunk   *HealthChunk
+		Version    int
+		Claim      string
+		Chunk      *HealthChunk
+		Progress   bool
+		Checkpoint *healthCheckpoint
 	}
 	if decode(http.MaxBytesReader(w, r.Body, 16384), &in) != nil || in.Version != healthWireVersion {
 		w.WriteHeader(400)
@@ -69,12 +80,24 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	c.peers[node] = now
 	job := c.jobs[node]
+	if job != nil {
+		job.contact = now
+	}
+	if in.Checkpoint != nil {
+		if in.Claim != "" || in.Chunk != nil || job == nil || !job.progress || !job.lease.Claimed || job.lease.Expires <= now || in.Checkpoint.Run != job.lease.Run {
+			w.WriteHeader(409)
+			return
+		}
+		s.persistHealthCheckpoint(w, node, job, in.Checkpoint.Row)
+		return
+	}
 	if in.Claim != "" {
 		if in.Chunk != nil || job == nil || job.lease.Run != in.Claim || job.lease.Expires <= now || job.lease.Claimed {
 			w.WriteHeader(409)
 			return
 		}
 		job.lease.Claimed = true
+		job.progress = in.Progress
 		w.WriteHeader(204)
 		return
 	}
@@ -83,7 +106,9 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(204)
 			return
 		}
-		jsonOut(w, job.lease)
+		lease := job.lease
+		lease.Progress = in.Progress
+		jsonOut(w, lease)
 		return
 	}
 	if job == nil || job.lease.Expires <= now || !job.lease.Claimed {
@@ -133,7 +158,9 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keep only locally approved labels and enumerated results, not agent-provided
 	// freeform strings or any address/certificate data.
-	existing.State = "complete"
+	existing.State = "running"
+	prior := existing.Results
+	existing.Results = nil
 	for _, m := range rows {
 		t, ok := approved[m.ID]
 		if !ok || len(m.Attempts) > healthAttempts {
@@ -157,15 +184,23 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		m.Province, m.Carrier, m.Protocol, m.Family = t.Province, t.Carrier, t.Protocol, t.Family
 		summarizeHealth(&m)
-		if m.Status != "success" {
-			existing.State = "partial"
+
+		for _, old := range prior {
+			if old.ID == m.ID && !healthAttemptPrefix(old.Attempts, m.Attempts) {
+				w.WriteHeader(409)
+				return
+			}
 		}
 		existing.Results = append(existing.Results, m)
 	}
-	if len(approved) > 0 {
-		existing.State = "partial"
+	for _, old := range prior {
+		if _, missing := approved[old.ID]; missing {
+			existing.Results = append(existing.Results, old)
+		}
 	}
+	settleHealthRun(&existing)
 	existing.Ended = now
+	existing.Stats = summarizeHealthRun(existing)
 	if e = updateHealth(s.db, node, existing); e != nil {
 		w.WriteHeader(500)
 		return
@@ -180,15 +215,6 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 	defer c.mu.Unlock()
 	job := c.jobs[node]
 	now := time.Now().Unix()
-	if job != nil && job.lease.Expires <= now {
-		if old, e := findHealth(s.db, node, job.lease.Run, false); e == nil && old.State == "running" {
-			old.State = "timeout"
-			old.Ended = now
-			_ = updateHealth(s.db, node, old)
-		}
-		delete(c.jobs, node)
-		job = nil
-	}
 	if r.Method == http.MethodGet {
 		if r.URL.Query().Get("summary") == "1" {
 			summary, e := healthSummary(s.db, node)
@@ -219,12 +245,12 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 		return
 	}
 	var in struct {
-		Action, ID, Mode, Family, Protocol, Token, Routes, Batch string
-		Targets, Bandwidth                                       []string
-		External, AcceptBandwidth                                bool
+		Action, ID, Mode, Family, Protocol, Token, Routes, Batch, RetryOf string
+		Targets, Bandwidth                                                []string
+		External, AcceptBandwidth                                         bool
 	}
-	if decode(http.MaxBytesReader(w, r.Body, 8192), &in) != nil {
-		w.WriteHeader(400)
+	if decode(http.MaxBytesReader(w, r.Body, healthRequestBytes), &in) != nil {
+		http.Error(w, "invalid health request or byte budget exceeded", http.StatusBadRequest)
 		return
 	}
 	switch in.Action {
@@ -240,6 +266,7 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 		}
 		existing.State = "cancelled"
 		existing.Ended = now
+		settleHealthRun(&existing)
 		if e = updateHealth(s.db, node, existing); e != nil {
 			w.WriteHeader(500)
 			return
@@ -261,6 +288,10 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 	case "start":
 	default:
 		w.WriteHeader(400)
+		return
+	}
+	if in.RetryOf != "" {
+		http.Error(w, "remote health retry is not supported", http.StatusNotImplemented)
 		return
 	}
 	if !healthToken.MatchString(in.Token) || in.Batch != "" && !healthToken.MatchString(in.Batch) || in.Mode == "common" || in.External || len(in.Bandwidth) > 0 || (in.Routes != "" && in.Routes != "skip") || s.cfg.HealthCatalog == nil {
@@ -295,10 +326,8 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 	}
 	report := HealthRun{ID: randomID(), Batch: in.Batch, Mode: in.Mode, State: "running", Family: in.Family, Protocol: in.Protocol, Started: now, Configured: len(targets), CatalogVersion: s.cfg.HealthCatalog.Version, Results: []HealthMeasurement{}}
 	report.TargetSet = sum(s.admin + "health/" + healthSet(report.CatalogVersion, targets))
-	if e := insertHealth(s.db, node, in.Token, report); e != nil {
-		w.WriteHeader(500)
-		return
-	}
+	setHealthSelection(&report, targets, targets)
+	report.Stats = summarizeHealthRun(report)
 	ids := make([]string, 0, len(targets))
 	for _, t := range targets {
 		ids = append(ids, t.ID)
@@ -306,11 +335,26 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 	if c.jobs == nil {
 		c.jobs = map[string]*remoteHealth{}
 	}
-	c.jobs[node] = &remoteHealth{lease: healthLease{Run: report.ID, Mode: in.Mode, Family: in.Family, Protocol: in.Protocol, CatalogVersion: report.CatalogVersion, Set: healthSet(report.CatalogVersion, targets), IDs: ids, Expires: now + 300}, assembly: healthAssembly{run: report.ID}}
+	lease := healthLease{Run: report.ID, Mode: in.Mode, Family: in.Family, Protocol: in.Protocol, CatalogVersion: report.CatalogVersion, Set: healthSet(report.CatalogVersion, targets), IDs: ids, Expires: now + 330}
+	encoded, err := json.Marshal(lease)
+	if err != nil || len(encoded)+1 > healthLeaseBytes {
+		http.Error(w, "health task byte budget exceeded", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if e := insertHealth(s.db, node, in.Token, report); e != nil {
+		w.WriteHeader(500)
+		return
+	}
+	c.jobs[node] = &remoteHealth{lease: lease, assembly: healthAssembly{run: report.ID}}
 	jsonOut(w, report)
 }
 
 func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	agentHealthLoopWith(ctx, c, worker, client, newHealthBatch(), 5*time.Second)
+}
+
+func agentHealthLoopWith(ctx context.Context, c Config, worker *routeWorker, client *http.Client, runner healthBatch, poll time.Duration) {
 	if c.HealthCatalog == nil || !c.EnableHealthAgent {
 		return
 	}
@@ -319,13 +363,15 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 		return
 	}
 	base.Path = "/api/health-agent"
-	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	exchange := func(run context.Context, claim string, chunk *HealthChunk) (*healthLease, error) {
+
+	exchange := func(run context.Context, claim string, chunk *HealthChunk, checkpoint *healthCheckpoint) (*healthLease, error) {
 		payload, _ := json.Marshal(struct {
-			Version int
-			Claim   string
-			Chunk   *HealthChunk
-		}{healthWireVersion, claim, chunk})
+			Version    int
+			Claim      string
+			Chunk      *HealthChunk
+			Progress   bool              `json:",omitempty"`
+			Checkpoint *healthCheckpoint `json:",omitempty"`
+		}{healthWireVersion, claim, chunk, true, checkpoint})
 		r, e := http.NewRequestWithContext(run, "POST", base.String(), bytes.NewReader(payload))
 		if e != nil {
 			return nil, e
@@ -345,12 +391,13 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 			return nil, errors.New("health protocol rejected")
 		}
 		var lease healthLease
-		if e = decode(io.LimitReader(resp.Body, 8192), &lease); e != nil {
-			return nil, e
+		encoded, e := io.ReadAll(io.LimitReader(resp.Body, healthLeaseBytes+1))
+		if e != nil || len(encoded) > healthLeaseBytes || decode(bytes.NewReader(encoded), &lease) != nil {
+			return nil, errors.New("invalid health lease or byte budget exceeded")
 		}
 		return &lease, nil
 	}
-	tick := time.NewTicker(5 * time.Second)
+	tick := time.NewTicker(poll)
 	defer tick.Stop()
 	var previous string
 	for {
@@ -359,9 +406,9 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 			return
 		case <-tick.C:
 		}
-		job, e := exchange(ctx, "", nil)
+		job, e := exchange(ctx, "", nil, nil)
 		now := time.Now().Unix()
-		if e != nil || job == nil || job.Claimed || job.Run == previous || !healthToken.MatchString(job.Run) || job.Expires <= now || job.Expires > now+300 || job.CatalogVersion != c.HealthCatalog.Version {
+		if e != nil || job == nil || job.Claimed || job.Run == previous || !healthToken.MatchString(job.Run) || job.Expires <= now || job.Expires > now+330 || job.CatalogVersion != c.HealthCatalog.Version {
 			continue
 		}
 		ids := job.IDs
@@ -374,7 +421,7 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 		}
 		func() {
 			defer worker.diagnostic.Unlock()
-			if _, e := exchange(ctx, job.Run, nil); e != nil {
+			if _, e := exchange(ctx, job.Run, nil, nil); e != nil {
 				return
 			}
 			run, stop := context.WithDeadline(ctx, time.Unix(job.Expires, 0))
@@ -392,7 +439,7 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 					case <-run.Done():
 						return
 					case <-check.C:
-						v, e := exchange(run, "", nil)
+						v, e := exchange(run, "", nil, nil)
 						if e == nil && (v == nil || v.Run != job.Run) {
 							stop()
 							return
@@ -402,7 +449,33 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 			}()
 			var lk sync.Mutex
 			result := map[string]HealthMeasurement{}
-			newHealthBatch().run(run, targets, func(v HealthMeasurement) { lk.Lock(); result[v.ID] = v; lk.Unlock() })
+			measure, finishMeasure := context.WithTimeout(run, 5*time.Minute)
+			dirty := make(chan HealthMeasurement, 465)
+			flushed := make(chan struct{})
+			go func() {
+				defer close(flushed)
+				for v := range dirty {
+					if run.Err() != nil {
+						return
+					}
+					_, _ = exchange(run, "", nil, &healthCheckpoint{Run: job.Run, Row: v})
+				}
+			}()
+			runner.run(measure, targets, func(v HealthMeasurement) {
+				lk.Lock()
+				result[v.ID] = v
+				lk.Unlock()
+				if job.Progress && len(v.Attempts) > 0 {
+					v.Attempts = append([]HealthSample(nil), v.Attempts...)
+					select {
+					case dirty <- v:
+					default:
+					}
+				}
+			})
+			close(dirty)
+			<-flushed
+			finishMeasure()
 			if run.Err() != nil {
 				return
 			}
@@ -422,7 +495,7 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 			}
 			for i := range chunks {
 				for attempt := 0; ; attempt++ {
-					if _, e = exchange(run, "", &chunks[i]); e == nil {
+					if _, e = exchange(run, "", &chunks[i], nil); e == nil {
 						break
 					}
 					if attempt >= 2 || !waitHealth(run, time.Second) {
@@ -433,4 +506,135 @@ func agentHealthLoop(ctx context.Context, c Config, worker *routeWorker) {
 			previous = job.Run
 		}()
 	}
+}
+
+// Storage retries never repeat a measurement. Expiration is independent of UI
+// polling, including for agents that lose their outbound connection.
+func (s *server) healthReconcile(ctx context.Context) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.reconcileHealth(time.Now().Unix())
+		}
+	}
+}
+func (s *server) reconcileHealth(now int64) {
+	s.health.mu.Lock()
+	if r := s.health.pending; r != nil && updateHealth(s.db, s.cfg.Name, *r) == nil {
+		s.health.pending = nil
+	}
+	s.health.mu.Unlock()
+	c := &s.agentHealth
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for node, job := range c.jobs {
+		if job.lease.Expires > now {
+			continue
+		}
+		r, e := findHealth(s.db, node, job.lease.Run, false)
+		if errors.Is(e, sql.ErrNoRows) {
+			delete(c.jobs, node)
+			continue
+		}
+		if e != nil {
+			continue
+		}
+		if r.State == "running" {
+			r.State = "timeout"
+			if job.lease.Claimed && now-job.contact > 30 {
+				r.State = "transport-interrupted"
+			}
+			r.Ended = now
+			settleHealthRun(&r)
+			if updateHealth(s.db, node, r) != nil {
+				continue
+			}
+		}
+		delete(c.jobs, node)
+	}
+}
+
+func healthAttemptPrefix(a, b []HealthSample) bool {
+	if len(a) > len(b) {
+		return false
+	}
+	for i, v := range a {
+		w := b[i]
+		if v.Failure != w.Failure || (v.MS == nil) != (w.MS == nil) || v.MS != nil && *v.MS != *w.MS {
+			return false
+		}
+	}
+	return true
+}
+func (s *server) persistHealthCheckpoint(w http.ResponseWriter, node string, job *remoteHealth, row HealthMeasurement) {
+	r, e := findHealth(s.db, node, job.lease.Run, false)
+	if e != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if r.State != "running" {
+		w.WriteHeader(409)
+		return
+	}
+	if len(row.Attempts) == 0 || len(row.Attempts) > healthAttempts {
+		w.WriteHeader(400)
+		return
+	}
+	if !slices.Contains(job.lease.IDs, row.ID) {
+		w.WriteHeader(400)
+		return
+	}
+	var t HealthTarget
+	for _, x := range s.cfg.HealthCatalog.Targets {
+		if x.ID == row.ID {
+			t = x
+			break
+		}
+	}
+	if t.ID == "" {
+		w.WriteHeader(409)
+		return
+	}
+	for _, a := range row.Attempts {
+		if a.MS != nil {
+			if a.Failure != "" || *a.MS < 0 || *a.MS > 2500 {
+				w.WriteHeader(400)
+				return
+			}
+		} else {
+			switch a.Failure {
+			case "refused", "timeout", "cancelled", "permission", "unavailable", "unapproved":
+			default:
+				w.WriteHeader(400)
+				return
+			}
+		}
+	}
+	row.Province, row.Carrier, row.Protocol, row.Family = t.Province, t.Carrier, t.Protocol, t.Family
+	summarizeHealth(&row)
+	i := slices.IndexFunc(r.Results, func(m HealthMeasurement) bool { return m.ID == row.ID })
+	if i < 0 {
+		r.Results = append(r.Results, row)
+	} else {
+		old := r.Results[i]
+		if healthAttemptPrefix(row.Attempts, old.Attempts) {
+			w.WriteHeader(204)
+			return
+		}
+		if !healthAttemptPrefix(old.Attempts, row.Attempts) {
+			w.WriteHeader(409)
+			return
+		}
+		r.Results[i] = row
+	}
+	r.Stats = summarizeHealthRun(r)
+	if updateHealth(s.db, node, r) != nil {
+		w.WriteHeader(500)
+		return
+	}
+	w.WriteHeader(204)
 }

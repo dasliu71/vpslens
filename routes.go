@@ -694,6 +694,9 @@ func (s *server) saveTrace(id string, t Trace) error {
 		t.identify()
 	} else {
 		t.identifyReported()
+		// Legacy agents omit the prefix length. Their reports never establish
+		// exact hop addresses; convert before using local handoff data.
+		t.mask()
 	}
 	t.RouteKey = ""
 	if id == s.cfg.Name && s.cfg.Returns[t.Label] != "" && s.admin != "" {
@@ -800,7 +803,10 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 		t.RouteKey = ""
 		t.mask()
 		t.summarize()
-		if t.Details == nil {
+		if id != s.cfg.Name {
+			ev := routeEvidence(t, s.cfg.EntranceRecords)
+			t.Details = &ev
+		} else if t.Details == nil {
 			ev := routeEvidence(t, nil)
 			t.Details = &ev
 		}
@@ -808,6 +814,11 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 			t.Hops = nil
 		}
 		out = append(out, t)
+	}
+	for i := range out {
+		if !out[i].Reached && out[i].Details != nil {
+			out[i].Details.Access = ""
+		}
 	}
 	repeats(out)
 	jsonOut(w, out)

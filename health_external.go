@@ -250,8 +250,9 @@ type HealthSpeedEndpoint struct {
 type HealthExternalResult struct {
 	Mapping                  string `json:",omitempty"`
 	Kind, ID, Region, Status string
-	BGP                      *HealthBGP       `json:",omitempty"`
-	Family                   string           `json:",omitempty"`
+	BGP                      *HealthBGP `json:",omitempty"`
+	Family, Protocol         string
+	MeasuredAt               int64            `json:",omitempty"`
 	Speed                    *HealthBandwidth `json:",omitempty"`
 }
 
@@ -311,7 +312,9 @@ func (s *server) healthExternal(ctx context.Context, query bool, speeds []string
 	}
 	cfg := s.cfg.HealthServices
 	var out []HealthExternalResult
-	mark := func(kind string) HealthExternalResult { return HealthExternalResult{Kind: kind, Status: "unavailable"} }
+	mark := func(kind string) HealthExternalResult {
+		return HealthExternalResult{Kind: kind, Status: "unavailable", Protocol: "HTTPS", MeasuredAt: time.Now().Unix()}
+	}
 	if query && cfg.Egress != nil {
 		r := mark("egress")
 		var a netip.Addr
@@ -341,6 +344,7 @@ func (s *server) healthExternal(ctx context.Context, query bool, speeds []string
 	}
 	if query && cfg.STUN != nil {
 		r := mark("stun")
+		r.Protocol = "UDP"
 		if a, e := healthSTUN(ctx, *cfg.STUN); e == nil {
 			r.Status = "success"
 			r.Family = "IPv4"

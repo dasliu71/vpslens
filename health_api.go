@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+// 93 IDs × 40 runes × 4 UTF-8 bytes, plus a bounded JSON envelope.
+const healthRequestBytes = 20 * 1024
+const healthLeaseBytes = 20 * 1024
+
 var healthToken = regexp.MustCompile("^[a-zA-Z0-9_-]{16,64}$")
 
 type healthControl struct {
@@ -21,6 +25,7 @@ type healthControl struct {
 	ctx         context.Context
 	mu          sync.Mutex
 	current     string
+	pending     *HealthRun
 	cancel      context.CancelFunc
 	wait        sync.WaitGroup
 }
@@ -76,6 +81,12 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		if r.URL.Query().Get("summary") == "1" {
 			summary, e := healthSummary(s.db, node)
+			s.health.mu.Lock()
+			if p := s.health.pending; p != nil {
+				summary = summarizeHealthRun(*p)
+				summary.State = "storage-pending"
+			}
+			s.health.mu.Unlock()
 			if e != nil {
 				w.WriteHeader(500)
 				return
@@ -99,10 +110,31 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 					bands = append(bands, map[string]string{"ID": b.ID, "Region": b.Region})
 				}
 			}
-			jsonOut(w, map[string]any{"Regions": healthRegions, "Carriers": healthCarriers, "Targets": list, "Queries": queries, "Bandwidth": bands})
+			returnTargets := []map[string]string{}
+			for id, addr := range s.cfg.Returns {
+				if ip, e := netip.ParseAddr(addr); e == nil {
+					family := "IPv6"
+					if ip.Is4() {
+						family = "IPv4"
+					}
+					returnTargets = append(returnTargets, map[string]string{"ID": id, "Family": family})
+				}
+			}
+			sort.Slice(returnTargets, func(i, j int) bool { return returnTargets[i]["ID"] < returnTargets[j]["ID"] })
+			jsonOut(w, map[string]any{"ReturnTargets": returnTargets, "Regions": healthRegions, "Carriers": healthCarriers, "Targets": list, "Queries": queries, "Bandwidth": bands})
 			return
 		}
 		runs, e := listHealth(s.db, node)
+		s.health.mu.Lock()
+		if p := s.health.pending; p != nil {
+			for i := range runs {
+				if runs[i].ID == p.ID {
+					runs[i] = *p
+					runs[i].State = "storage-pending"
+				}
+			}
+		}
+		s.health.mu.Unlock()
 		if e != nil {
 			w.WriteHeader(500)
 			return
@@ -114,10 +146,10 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		External, AcceptBandwidth                                         bool
 		Bandwidth                                                         []string
 		Action, ID, Token, Mode, Protocol, Family, Routes, RetryOf, Batch string
-		Targets                                                           []string
+		Targets, RouteIDs                                                 []string
 	}
-	if decode(http.MaxBytesReader(w, r.Body, 8192), &in) != nil {
-		w.WriteHeader(400)
+	if decode(http.MaxBytesReader(w, r.Body, healthRequestBytes), &in) != nil {
+		http.Error(w, "invalid health request or byte budget exceeded", http.StatusBadRequest)
 		return
 	}
 	c := &s.health
@@ -133,7 +165,7 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	case "delete":
-		if in.ID == "" || c.current == in.ID {
+		if in.ID == "" || c.current == in.ID || c.pending != nil && c.pending.ID == in.ID {
 			w.WriteHeader(409)
 			return
 		}
@@ -151,7 +183,25 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 	if in.Routes == "" {
 		in.Routes = "reference"
 	}
-	if in.Routes != "skip" && in.Routes != "reference" && in.Routes != "retest" {
+	if in.Routes != "skip" && in.Routes != "reference" && in.Routes != "retest" && in.Routes != "deep" {
+		w.WriteHeader(400)
+		return
+	}
+	if in.Routes == "deep" {
+		if len(in.RouteIDs) < 1 || len(in.RouteIDs) > 2 {
+			w.WriteHeader(400)
+			return
+		}
+		seen := map[string]bool{}
+		for _, id := range in.RouteIDs {
+			ip, e := netip.ParseAddr(s.cfg.Returns[id])
+			if seen[id] || e != nil || ip.Is4() != (in.Family == "IPv4") {
+				w.WriteHeader(400)
+				return
+			}
+			seen[id] = true
+		}
+	} else if len(in.RouteIDs) > 0 {
 		w.WriteHeader(400)
 		return
 	}
@@ -164,6 +214,10 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if !errors.Is(e, sql.ErrNoRows) {
 		w.WriteHeader(500)
+		return
+	}
+	if c.pending != nil {
+		http.Error(w, "previous health report awaits storage", http.StatusServiceUnavailable)
 		return
 	}
 	if c.current != "" {
@@ -214,20 +268,35 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		in.External = false
 		in.Bandwidth = nil
 		if old.Mode == "custom" {
-			for _, m := range old.Results {
-				in.Targets = append(in.Targets, m.ID)
+			in.Targets = append(in.Targets, old.OriginalIDs...)
+			if len(in.Targets) == 0 {
+				for _, m := range old.Results {
+					in.Targets = append(in.Targets, m.ID)
+				}
 			}
 		}
 	}
 	targets, e := s.healthTargets(in.Mode, in.Family, in.Protocol, in.Targets)
+	original := append([]HealthTarget(nil), targets...)
+	catalogVersion := ""
+	if in.Mode != "common" && s.cfg.HealthCatalog != nil {
+		catalogVersion = s.cfg.HealthCatalog.Version
+	}
 	if e == nil && retry != nil {
-		if retry.TargetSet != sum(s.admin+"health/"+healthSet(retry.CatalogVersion, targets)) {
-			w.WriteHeader(409)
+		originalSet := retry.OriginalSet
+		if originalSet == "" {
+			originalSet = retry.TargetSet
+		}
+		if retry.CatalogVersion != catalogVersion || originalSet != sum(s.admin+"health/"+healthSet(catalogVersion, targets)) {
+			http.Error(w, "catalog changed; review current targets and start a new check", http.StatusConflict)
 			return
 		}
 		bad := map[string]bool{}
+		for _, id := range retry.SelectedIDs {
+			bad[id] = true
+		}
 		for _, m := range retry.Results {
-			bad[m.ID] = m.Status != "success"
+			bad[m.ID] = len(m.Attempts) != healthAttempts || m.Status != "success"
 		}
 		selected := targets[:0]
 		for _, t := range targets {
@@ -250,6 +319,14 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		report.CatalogVersion = s.cfg.HealthCatalog.Version
 	}
 	report.TargetSet = sum(s.admin + "health/" + healthSet(report.CatalogVersion, targets))
+	if retry != nil {
+		report.OriginalSet = sum(s.admin + "health/" + healthSet(report.CatalogVersion, original))
+	}
+	setHealthSelection(&report, original, targets)
+	report.Stats = summarizeHealthRun(report)
+	if retry != nil {
+		report.Parent = retry.ID
+	}
 	if len(s.cfg.Returns) > 0 && (s.ctx.running.Load() || time.Until(nextRoute(time.Now())) <= 5*time.Minute) || !s.ctx.diagnostic.TryLock() {
 		w.WriteHeader(409)
 		return
@@ -260,7 +337,7 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.current = report.ID
-	ctx, cancel := context.WithTimeout(c.ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Minute)
 	c.cancel = cancel
 	c.wait.Add(1)
 	out := report
@@ -275,7 +352,8 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		if c.measurement != nil {
 			runner = *c.measurement
 		}
-		runner.run(ctx, targets, func(m HealthMeasurement) {
+		measure, stopMeasure := context.WithTimeout(ctx, 5*time.Minute)
+		runner.run(measure, targets, func(m HealthMeasurement) {
 			lk.Lock()
 			defer lk.Unlock()
 			if failure != nil {
@@ -288,36 +366,21 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 					out.Results = append(out.Results, done)
 				}
 			}
+			out.Stats = summarizeHealthRun(out)
 			failure = updateHealth(s.db, node, out)
 			if failure != nil {
 				cancel()
 			}
 		})
-		out.State = "complete"
-		switch {
-		case failure != nil:
+		measureTimedOut := errors.Is(measure.Err(), context.DeadlineExceeded)
+		stopMeasure()
+		if failure != nil {
 			out.State = "failed"
-		case c.ctx.Err() != nil:
-			out.State = "interrupted"
-		case errors.Is(ctx.Err(), context.Canceled):
-			out.State = "cancelled"
-		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		} else if measureTimedOut {
 			out.State = "timeout"
-		default:
-			ok := 0
-			for _, m := range out.Results {
-				if m.Status == "success" {
-					ok++
-				}
-			}
-			if len(out.Results) > 0 && ok == 0 {
-				out.State = "failed"
-			} else if ok < len(out.Results) {
-				out.State = "partial"
-			}
 		}
 		if ctx.Err() == nil {
-			out.Paths = s.healthPaths(ctx, in.Routes, in.Family)
+			out.Paths = s.healthPaths(ctx, in.Routes, in.Family, in.RouteIDs)
 			out.External = s.healthExternal(ctx, in.External, in.Bandwidth)
 		}
 		if ctx.Err() != nil && out.State != "failed" {
@@ -331,8 +394,11 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out.Ended = time.Now().Unix()
-		_ = updateHealth(s.db, node, out)
+		settleHealthRun(&out)
 		c.mu.Lock()
+		if e := updateHealth(s.db, node, out); e != nil {
+			c.pending = &out
+		}
 		c.current = ""
 		c.cancel = nil
 		c.mu.Unlock()

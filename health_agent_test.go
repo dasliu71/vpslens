@@ -59,7 +59,7 @@ func TestAgentHealthPinnedLeaseAndChunkNodeIsolation(t *testing.T) {
 	if w.Code != 204 {
 		t.Fatal("claim refused", w.Code)
 	}
-	sample := HealthMeasurement{ID: "t", Attempts: []HealthSample{{MS: number(1)}, {MS: number(2)}, {MS: number(3)}}}
+	sample := HealthMeasurement{ID: "t", Attempts: []HealthSample{{MS: number(1)}, {MS: number(2)}, {MS: number(3)}, {MS: number(2)}, {MS: number(2)}}}
 	payload, _ := json.Marshal([]HealthMeasurement{sample})
 	chunks, _ := healthSplit(run.ID, payload)
 	if w := send("two", other, &chunks[0]); w.Code != 409 {

@@ -33,3 +33,8 @@ Health tables are additive and separate from monitoring history. No saved creden
 Set `EnableHealthAgent: true` only on nodes that should accept health jobs, and use the same approved catalog on hub and agent. The agent checks the target set locally before measuring. It polls the existing HTTPS hub, with no inbound port or remote command. Older agents continue monitoring and are shown as unavailable for health runs. Agent jobs support national/custom latency; optional egress, routes and bandwidth are hub-only in this candidate.
 
 只有需要参加体检的 Agent 才设置 `EnableHealthAgent: true`，并与面板配置相同的获准目标目录。Agent 从现有 HTTPS 面板主动领取，核对本机目录，不新增监听端口。旧 Agent 的日常监控不变。当前待审分支的 Agent 支持全国和自定义延迟，回程及外部适配器仅面板本机启用。
+
+The [empty catalog template](health-catalog.example.json) starts with all 93
+slots unconfigured. Add only targets you have permission to measure.
+
+[空目录模板](health-catalog.example.json) 默认 93 格均未配置。只加入获准测量的目标。

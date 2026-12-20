@@ -25,6 +25,7 @@ const active = computed(() =>
 )
 function lock() {
   locked.value = true
+  if (!demo) sessionStorage.removeItem('vpslens.healthNode')
   dialog.value?.close()
   nodes.value = []
   name.value = ''
@@ -156,6 +157,11 @@ const nodes = ref<NodeInfo[]>([]),
   name = ref(''),
   key = ref(''),
   range = ref('24h')
+watch([page,name],()=>{
+ if(demo)return
+ if(page.value==='health'&&name.value)sessionStorage.setItem('vpslens.healthNode',name.value)
+ else sessionStorage.removeItem('vpslens.healthNode')
+})
 watch(name,()=>{healthSummary.value=undefined;void refreshExtra()})
 const current = computed(() => nodes.value.find((n) => n.Name === name.value))
 const hist = ref<HistoryData>(),
@@ -200,9 +206,11 @@ async function live() {
     nodes.value = await json<NodeInfo[]>('/api/live')
     disconnected.value = false
     if (!current.value) {
-      name.value = nodes.value[0]?.Name ?? ''
+      const resume=demo ? null : sessionStorage.getItem('vpslens.healthNode')
+      const restored=nodes.value.find(x=>x.Name===resume)
+      name.value = restored?.Name ?? nodes.value[0]?.Name ?? ''
       if (demo) scene()
-      else page.value = nodes.value.length > 1 ? 'fleet' : 'single'
+      else page.value = restored ? 'health' : nodes.value.length > 1 ? 'fleet' : 'single'
       void refreshExtra()
     }
   } catch {

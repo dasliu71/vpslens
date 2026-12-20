@@ -16,6 +16,7 @@ const traceRevision = "route-evidence-1"
 type HealthPath struct {
 	ID, Mode, Status, Tier string
 	Trace                  *Trace
+	Observations           []Trace `json:",omitempty"`
 }
 
 func routeFingerprint(secret, dst string) string {
@@ -23,7 +24,7 @@ func routeFingerprint(secret, dst string) string {
 	m.Write([]byte("vpslens/route/" + traceRevision + "/" + dst))
 	return hex.EncodeToString(m.Sum(nil))
 }
-func (s *server) healthPaths(ctx context.Context, mode, family string) []HealthPath {
+func (s *server) healthPaths(ctx context.Context, mode, family string, selected []string) []HealthPath {
 	if mode == "skip" {
 		return nil
 	}
@@ -34,6 +35,10 @@ func (s *server) healthPaths(ctx context.Context, mode, family string) []HealthP
 		}
 	}
 	sort.Strings(ids)
+	if mode == "deep" {
+		ids = selected
+	}
+	batch := randomID()
 	var out []HealthPath
 	remaining := 6
 	for _, id := range ids {
@@ -56,9 +61,7 @@ func (s *server) healthPaths(ctx context.Context, mode, family string) []HealthP
 		} else if remaining > 0 {
 			var tries []routeObservation
 			attempts := 1
-			// Only use additional measurements when a verified local handoff data
-			// set is configured and the six-route task cap can still be met.
-			if len(s.cfg.EntranceRecords) > 0 && len(ids)*3 <= 6 {
+			if mode == "deep" {
 				attempts = 3
 			}
 			for i := 0; i < attempts && remaining > 0 && ctx.Err() == nil; i++ {
@@ -68,7 +71,7 @@ func (s *server) healthPaths(ctx context.Context, mode, family string) []HealthP
 				e := routeEvidence(t, s.cfg.EntranceRecords)
 				t.Details = &e
 				t.mask()
-				tries = append(tries, routeObservation{Trace: t, Evidence: e, Run: randomID(), Target: address, Method: t.method(), Family: t.Family, Batch: "current", Direct: true})
+				tries = append(tries, routeObservation{Trace: t, Evidence: e, Run: randomID(), Target: address, Method: t.method(), Family: t.Family, Batch: batch, Direct: true})
 				if i+1 < attempts && !waitHealth(ctx, time.Second) {
 					break
 				}
@@ -81,6 +84,12 @@ func (s *server) healthPaths(ctx context.Context, mode, family string) []HealthP
 					row.Status = "reached"
 				}
 				row.Tier = routeTier(tries)
+				for _, v := range tries {
+					row.Observations = append(row.Observations, v.Trace)
+					if v.Trace.Reached {
+						row.Status = "reached"
+					}
+				}
 			}
 		}
 		out = append(out, row)

@@ -452,7 +452,8 @@ func run(ctx context.Context, c Config, path string, port int) error {
 	s.health.ctx = ctx
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait(); s.health.wait.Wait() }()
-	wg.Add(3)
+	wg.Add(4)
+	go func() { defer wg.Done(); s.healthReconcile(ctx) }()
 	go func() { defer wg.Done(); s.watch(ctx) }()
 	go func() { defer wg.Done(); collect(ctx, c, func(r Report) error { return s.accept(c.Name, r) }) }()
 	go func() {

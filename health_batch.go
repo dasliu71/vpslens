@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -79,52 +78,85 @@ func waitHealth(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// A shared start gate bounds bursts even when failures return immediately. A
-// worker commits each attempt before starting another, so cancellation never
-// rewrites already measured samples.
+// Only a measurement occupies a slot. Completed attempts rejoin the tail
+// of the queue after their own gap, without holding a worker while waiting.
 func (b healthBatch) run(ctx context.Context, targets []HealthTarget, save func(HealthMeasurement)) {
 	if len(targets) > 93 {
 		return
 	}
-	var startGuard sync.Mutex
+	type item struct {
+		target HealthTarget
+		row    HealthMeasurement
+		ready  time.Time
+	}
+	type finished struct {
+		i      int
+		sample HealthSample
+		at     time.Time
+	}
+	queue := make([]int, 0, len(targets))
+	items := make([]item, len(targets))
+	for i, t := range targets {
+		items[i] = item{target: t, row: HealthMeasurement{ID: t.ID, Province: t.Province, Carrier: t.Carrier, Protocol: t.Protocol, Family: t.Family}}
+		queue = append(queue, i)
+	}
+	results := make(chan finished, healthParallel)
 	var next time.Time
-	jobs := make(chan HealthTarget)
-	var wg sync.WaitGroup
-	worker := func() {
-		defer wg.Done()
-		for t := range jobs {
-			m := HealthMeasurement{ID: t.ID, Province: t.Province, Carrier: t.Carrier, Protocol: t.Protocol, Family: t.Family}
-			for i := 0; i < healthAttempts; i++ {
-				if i > 0 && !waitHealth(ctx, b.gap) {
-					break
-				}
-				startGuard.Lock()
-				ready := waitHealth(ctx, time.Until(next))
+	active := 0
+	for active > 0 || len(queue) > 0 {
+		if ctx.Err() != nil {
+			queue = nil
+		}
+		var timer *time.Timer
+		var tick <-chan time.Time
+		var cancelled <-chan struct{}
+		if ctx.Err() == nil {
+			cancelled = ctx.Done()
+		}
+		if active < healthParallel && len(queue) > 0 {
+			when := queue[0]
+			due := items[when].ready
+			if due.Before(next) {
+				due = next
+			}
+			if !time.Now().Before(due) && ctx.Err() == nil {
+				queue = queue[1:]
+				active++
 				next = time.Now().Add(b.starts)
-				startGuard.Unlock()
-				if !ready || ctx.Err() != nil {
-					break
-				}
-				m.Attempts = append(m.Attempts, b.measure(ctx, t))
-				summarizeHealth(&m)
-				save(m)
+				go func(i int, t HealthTarget) { v := b.measure(ctx, t); results <- finished{i, v, time.Now()} }(when, items[when].target)
+				continue
 			}
-			if len(m.Attempts) < healthAttempts {
-				m.Status = "cancelled"
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					m.Status = "timeout"
-				}
-				save(m)
+			timer = time.NewTimer(time.Until(due))
+			tick = timer.C
+		}
+		if active == 0 && len(queue) == 0 {
+			break
+		}
+		select {
+		case f := <-results:
+			active--
+			it := &items[f.i]
+			it.row.Attempts = append(it.row.Attempts, f.sample)
+			summarizeHealth(&it.row)
+			save(it.row)
+			if len(it.row.Attempts) < healthAttempts && ctx.Err() == nil {
+				it.ready = f.at.Add(b.gap)
+				queue = append(queue, f.i)
 			}
+		case <-tick:
+		case <-cancelled:
+		}
+		if timer != nil {
+			timer.Stop()
 		}
 	}
-	for i := 0; i < min(healthParallel, len(targets)); i++ {
-		wg.Add(1)
-		go worker()
+	for _, it := range items {
+		if len(it.row.Attempts) < healthAttempts {
+			it.row.Status = "cancelled"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				it.row.Status = "timeout"
+			}
+			save(it.row)
+		}
 	}
-	for _, t := range targets {
-		jobs <- t
-	}
-	close(jobs)
-	wg.Wait()
 }

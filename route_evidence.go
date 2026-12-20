@@ -18,7 +18,7 @@ type EntranceRecord struct {
 
 type RouteEvidence struct {
 	Foreign, International, Entrance, Access string
-	Source, Revision                         string
+	Source, Revision, LastVisible            string
 	MeasuredAt                               int64
 	EntranceNetwork                          uint32
 	Conflict                                 bool
@@ -60,18 +60,22 @@ func routeEvidence(t Trace, verified []EntranceRecord) RouteEvidence {
 	handoff := false
 	var previous Hop
 	for _, h := range t.Hops[:n] {
-		a, err := netip.ParseAddr(h.Address)
+		observed, err := netip.ParsePrefix(h.Address)
 		if err != nil {
-			if p, err := netip.ParsePrefix(h.Address); err == nil {
-				a = p.Addr()
+			if a, err := netip.ParseAddr(h.Address); err == nil && a.Zone() == "" {
+				observed = netip.PrefixFrom(a, a.BitLen())
 			}
 		}
+		a := observed.Addr()
 		if !a.IsValid() || !publicIP(a) {
 			previous = Hop{}
 			continue
 		}
 		visible++
 		k := routeNetwork(h.AS)
+		if k != "" {
+			e.LastVisible = k
+		}
 		if k == "" && e.Foreign == "" && !handoff && h.AS != 0 {
 			if carrier, ok := carriers[h.AS]; ok {
 				e.Foreign = carrier
@@ -79,7 +83,7 @@ func routeEvidence(t Trace, verified []EntranceRecord) RouteEvidence {
 		}
 		if !handoff {
 			for _, r := range verified {
-				if !r.Prefix.IsValid() || !r.Prefix.Contains(a) || r.Source == "" || r.Revision == "" || r.Location == "" || r.Network == 0 {
+				if !r.Prefix.IsValid() || r.Prefix.Bits() > observed.Bits() || !r.Prefix.Contains(a) || r.Source == "" || r.Revision == "" || r.Location == "" || r.Network == 0 {
 					continue
 				}
 				if h.AS != r.Network {
@@ -97,8 +101,6 @@ func routeEvidence(t Trace, verified []EntranceRecord) RouteEvidence {
 					e.Conflict = true
 				}
 			}
-		} else if k != "" {
-			e.Access = k
 		}
 		previous = h
 	}
@@ -106,7 +108,7 @@ func routeEvidence(t Trace, verified []EntranceRecord) RouteEvidence {
 		e.International = "CN2 clues"
 	}
 	// A silent destination does not establish the customer access network.
-	if t.Reached && n > 0 && len(t.Hops) > n && e.Access == "" {
+	if t.Reached && n > 0 && len(t.Hops) > n {
 		e.Access = routeNetwork(t.Hops[n].AS)
 	}
 	return e
