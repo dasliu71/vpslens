@@ -134,6 +134,5 @@ func (s *server) healthPaths(ctx context.Context, mode, family string, selected 
 		}
 		out = append(out, row)
 	}
-	applyQualityBatch(out)
 	return out
 }

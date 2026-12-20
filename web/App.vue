@@ -5,10 +5,12 @@ import Spark from './Spark.vue'
 import { demo, api, stamp, val, type Device } from './client'
 import Routes from './Routes.vue'
 import Health from './Health.vue'
+import FullHealthCard from './FullHealthCard.vue'
 import Compare from './Compare.vue'
 import Guide from './DemoHome.vue'
 import Fleet from './Fleet.vue'
 const DemoHome = __DEMO__ ? Guide : undefined
+const fullHealthShowing = ref(false)
 type Incident = { Node: string; Label: string; Start: number; Stop: number }
 const initializing = ref(true),
   locked = ref(false),
@@ -779,7 +781,8 @@ const detail = computed(() => hist.value?.Probe)
           :running="!!current?.Tracing"
           :count="current?.Info.TraceCount ?? 0"
         />
-        <section class="card"><button class="link" @click="openHealth">{{ t('网络质量体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button>
+        <FullHealthCard v-if="!demo && name && nodes.length === 1" @visible="fullHealthShowing = $event" />
+        <section v-if="!fullHealthShowing" class="card"><button class="link" @click="openHealth">{{ t('网络质量体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button>
         <p v-if="healthSummary?.State" role="status">{{ healthSummary.State==='running'?t('正在检测','Running')+' '+healthSummary.Done+'/'+healthSummary.Configured:stamp(healthSummary.Ended||healthSummary.Started) }}
         <template v-if="healthSummary.State!=='running'"> · {{t('失败','Failed')}} {{healthSummary.Failed}} · {{t('终点未确认','Unconfirmed')}} {{healthSummary.Unconfirmed}} · {{t('未测','Not run')}} {{healthSummary.Unexecuted}}</template></p></section></div>
     </template>

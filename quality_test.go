@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestGeoAndBatch(t *testing.T) {
+func TestGeoAndIndependentPaths(t *testing.T) {
 	if !inMainland(netip.MustParseAddr("114.114.114.114")) || inMainland(netip.MustParseAddr("8.8.8.8")) {
 		t.Fatal("country ranges")
 	}
@@ -27,15 +27,8 @@ func TestGeoAndBatch(t *testing.T) {
 	if gt.Raw != "CN2GT" {
 		t.Fatal(gt)
 	}
-	paths := []HealthPath{{Source: "live", Trace: &Trace{Quality: gt}}, {Source: "history", Trace: &Trace{Quality: q}}}
-	applyQualityBatch(paths)
-	if gt.Line != gt.Raw {
-		t.Fatal("history influenced live")
-	}
-	paths[1].Source = "live"
-	applyQualityBatch(paths)
-	if gt.Line != "CN2GIA" || gt.Raw != "CN2GT" {
-		t.Fatal(gt)
+	if gt.Line != "CN2GT" || q.Line != "CN2GIA" {
+		t.Fatal("classifying a separate GIA path changed a GT path", gt, q)
 	}
 	if qualityLabel([]Hop{{TTL: 2, Address: "59.43.1.0/24"}}).Raw == "NoData" {
 		t.Fatal("missing prefix")

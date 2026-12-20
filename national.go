@@ -242,7 +242,6 @@ func regionalRoutes(ctx context.Context, targets []HealthTarget, region string, 
 		}()
 	}
 	wg.Wait()
-	applyQualityBatch(out)
 	return out
 }
 

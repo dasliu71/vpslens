@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.5.0 · On-demand network diagnostics / 按需网络体检
+
+- Add a manually triggered background check with a compact mobile report, history,
+  redacted export, separate TCP and UDP route evidence, and budget protection.
+- An overseas VPS using the official Ookla CLI did not obtain valid mainland
+  China results: the service did not return the requested mainland servers.
+  A local approval policy may explicitly omit mainland throughput. Reports
+  show it as not tested; no overseas or synthetic values are substituted.
+- 当前海外 VPS 经 Ookla 官方 CLI 未取得大陆站点有效结果。经明确配置可跳过
+  国内吞吐，报告标注未测，不以海外或模拟数据补齐。
+
 ## 6.4.1 · Adjacent transit hops / 连续近端跳点
 
 Handle multiple adjacent, low-latency AS4134 hops before a sustained jump into CN2. Re-evaluate matching route history on read and keep the stored observations intact. Labels remain estimates.
