@@ -25,6 +25,7 @@ type v65LiveConfig struct {
 	Entrances                                                []EntranceRecord
 	Approval                                                 v65Approval
 	RouteTool                                                v65NextTraceInstall
+	RouteEngine                                              string
 	IPerfPath, IPerfSHA256, IPerfVersion, IPerfProvenanceURL string
 	Bandwidth                                                []v65IPerfSite
 	MinSampleBytes, MaxLegPayload                            uint64
@@ -90,6 +91,24 @@ func v65CheckEgress(a v65Approval) error {
 	return nil
 }
 
+func v65ConfiguredRoute(cfg v65LiveConfig) (v65RouteAdapter, string, error) {
+	targets, priority := cfg.Approval.plan().Targets, cfg.Approval.PriorityProvince
+	switch cfg.RouteEngine {
+	case v65NativeEngine:
+		// Do not silently discard a conflicting operator-specified tool.
+		if cfg.RouteTool != (v65NextTraceInstall{}) {
+			return nil, "", errV65TraceFile
+		}
+		runner, e := newV65NativeRoutes(targets, priority)
+		return runner, v65NativeEngine, e
+	case "":
+		runner, e := newV65NextTraceRunner(cfg.RouteTool, targets, priority)
+		return runner, "nexttrace:" + cfg.RouteTool.SourceCommit, e
+	default:
+		return nil, "", errV65TraceFile
+	}
+}
+
 func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 	var zero v65Workflow
 	a := c.Approval
@@ -101,7 +120,7 @@ func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 		return zero, e
 	}
 	plan := a.plan()
-	route, e := newV65NextTraceRunner(c.RouteTool, plan.Targets, a.PriorityProvince)
+	route, routeRevision, e := v65ConfiguredRoute(c)
 	if e != nil {
 		return zero, e
 	}
@@ -125,7 +144,7 @@ func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 	limits := v65TransferLimits{MinPayload: c.MinSampleBytes, MaxPayload: c.MaxLegPayload,
 		MinDuration: time.Duration(c.MinSeconds) * time.Second, Timeout: time.Duration(c.TimeoutSeconds) * time.Second}
 	w := v65Workflow{
-		plan: plan, priority: a.PriorityProvince, reserve: a.StopReserve, meter: meter, routes: route, entrances: slices.Clone(c.Entrances), warning: v65LogBudgetWarning,
+		plan: plan, priority: a.PriorityProvince, reserve: a.StopReserve, meter: meter, routes: route, routeRevision: routeRevision, entrances: slices.Clone(c.Entrances), warning: v65LogBudgetWarning,
 		speed: &v65IPerfAdapter{Tool: speed, Sites: sites, Meter: meter}, limits: limits, latencySpacing: 75 * time.Millisecond,
 		basic: func(context.Context) (NetworkSettings, error) {
 			local := readNetworkSettings()
@@ -145,24 +164,36 @@ func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 }
 
 func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Panel, error) {
+	if path == "" {
+		// A stock installation should not create these tables just to
+		// report an unavailable feature. A host with history can still
+		// open it after the operator removes the admission document.
+		var exists int
+		e := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='health_full_runs')`).Scan(&exists)
+		if e != nil || exists == 0 {
+			return nil, e
+		}
+	}
+	st := v65JobStore{db}
+	if e := st.initialize(); e != nil {
+		return nil, e
+	}
+	if e := st.recover(time.Now()); e != nil {
+		return nil, e
+	}
+	history := &v65Panel{store: st, unavailable: "approval-unavailable"}
 	cfg, e := v65OpenLiveConfig(path)
 	if e != nil {
-		return nil, e
+		return history, nil
 	}
 	workflow, e := v65PrepareLive(ctx, cfg)
 	if e != nil {
-		return nil, e
-	}
-	st := v65JobStore{db}
-	if e = st.initialize(); e != nil {
-		return nil, e
-	}
-	if e = st.recover(time.Now()); e != nil {
-		return nil, e
+		history.unavailable = "executor-unavailable"
+		return history, nil
 	}
 	receipt := v65ReceiptKey(cfg.Approval)
 	return &v65Panel{store: st, worker: &v65JobWorker{store: st, receipt: receipt, measurementScope: v65LocalMeterScope(), fingerprint: v65PlanFingerprint(cfg.Approval.PriorityProvince, workflow.plan.Targets,
-		[]string{"IPv4", "tcp-connect-20x75ms", "nexttrace:" + cfg.RouteTool.SourceCommit, "iperf3:" + cfg.IPerfVersion, "domestic-optional:" + strconv.FormatBool(cfg.Approval.DomesticOptional),
+		[]string{"IPv4", "tcp-connect-20x75ms", workflow.routeRevision, "iperf3:" + cfg.IPerfVersion, "domestic-optional:" + strconv.FormatBool(cfg.Approval.DomesticOptional),
 			strconv.FormatUint(cfg.MinSampleBytes, 10), strconv.FormatUint(cfg.MaxLegPayload, 10), strconv.Itoa(int(cfg.MinSeconds)), strconv.Itoa(int(cfg.TimeoutSeconds))})}, lifetime: ctx, budget: cfg.Approval.BidirectionalLimit,
 		checkReady: func() bool { return cfg.Approval.valid(time.Now()) && st.receiptUnused(receipt) },
 		prepare: func() ([5]v65JobStage, error) {
@@ -170,8 +201,10 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 			if !cfg.Approval.valid(time.Now()) {
 				return no, errV65Approval
 			}
-			if e := v65RouteSocketPreflight(); e != nil {
-				return no, e
+			if cfg.RouteEngine != v65NativeEngine {
+				if e := v65RouteSocketPreflight(); e != nil {
+					return no, e
+				}
 			}
 			if e := v65CheckEgress(cfg.Approval); e != nil {
 				return no, e

@@ -11,8 +11,8 @@ import (
 )
 
 type v65RouteProbe struct {
-	Attempted, DestinationConfirmed bool
-	Hops                            []Hop
+	Attempted, DestinationConfirmed, EndpointOnly bool
+	Hops                                          []Hop
 }
 
 type v65RouteAdapter interface {
@@ -103,6 +103,9 @@ func v65RoutesEvidence(ctx context.Context, priority string, inventory []v65Targ
 						row.Status = "unconfirmed"
 						if trace.Reached {
 							row.Status = "reached"
+							if probe.EndpointOnly {
+								row.Status = "endpoint-only"
+							}
 						}
 					} else {
 						row.Status = "missing-evidence"

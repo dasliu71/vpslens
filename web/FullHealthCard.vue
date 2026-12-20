@@ -14,10 +14,10 @@ type Evidence = {
 type HistoryRow={ID:string; State:string; Started:number; Ended:number; WireBytes:number}
 type Change={Province:string; Carrier:string; MedianMS:number; P95MS:number; FailurePoints:number}
 type Comparison={Available:boolean; Reason:string; Previous?:HistoryRow; Latency?:Change[]}
-type Reply = { Ready:boolean; Budget?:number; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
+type Reply = { Ready:boolean; Unavailable?:string; Budget?:number; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
 const emit=defineEmits<{visible:[boolean]}>()
 const state=ref<Reply>()
-const visible=computed(()=>!!(state.value?.Ready || state.value?.Run))
+const visible=computed(()=>!!(state.value?.Ready || state.value?.Run || state.value?.Unavailable))
 watch(visible,show=>emit("visible",show))
 const pending=ref(false)
 const confirm=ref<HTMLDialogElement>()
@@ -50,6 +50,7 @@ const regionName=(value:string)=>regionLabels[value]?t(...regionLabels[value]):v
 function routeStatus(value:string){
   switch(value){
     case 'reached': return t('已到达','Reached')
+    case 'endpoint-only': return t('终点已连接，逐跳未确认','Endpoint connected; intermediate hops unconfirmed')
     case 'unconfirmed': return t('终点未确认','Endpoint unconfirmed')
     case 'not-run': return t('未执行','Not run')
     case 'cancelled': return t('已停止','Cancelled')
@@ -232,6 +233,7 @@ onUnmounted(()=>{
       <p v-if="state?.Run">{{ stamp(state.Run.Ended || state.Run.Started) }} · {{ stateText }}</p>
       <p v-else>{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
       <button v-if="state?.Run" class="link" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看报告','View report') }}</button>
+      <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('没有有效的本机体检审批，历史报告仍可查看。','No valid local approval. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
       <button v-if="state?.Ready" :disabled="pending" class="link" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
     </template>
     <button v-if="state?.Run" class="link" :aria-expanded="showHistory" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>

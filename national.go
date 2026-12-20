@@ -94,14 +94,19 @@ func carrierMatches(network string, n uint32) bool {
 // TCP connect with a per-hop TTL. No raw socket or shell. On kernels without
 // TCP extended errors intermediate hops remain empty, never copied from UDP.
 func tcpHop(ctx context.Context, ip netip.Addr, ttl int) (Hop, bool, error) {
+	return tcpPortHop(ctx, netip.AddrPortFrom(ip, 80), ttl)
+}
+
+func tcpPortHop(ctx context.Context, target netip.AddrPort, ttl int) (Hop, bool, error) {
 	h := Hop{TTL: ttl}
+	ip := target.Addr()
 	family, level, opt, errs := unix.AF_INET, unix.IPPROTO_IP, unix.IP_TTL, unix.IP_RECVERR
 	var dst unix.Sockaddr
 	if ip.Is4() {
-		dst = &unix.SockaddrInet4{Addr: ip.As4(), Port: 80}
+		dst = &unix.SockaddrInet4{Addr: ip.As4(), Port: int(target.Port())}
 	} else {
 		family, level, opt, errs = unix.AF_INET6, unix.IPPROTO_IPV6, unix.IPV6_UNICAST_HOPS, unix.IPV6_RECVERR
-		dst = &unix.SockaddrInet6{Addr: ip.As16(), Port: 80}
+		dst = &unix.SockaddrInet6{Addr: ip.As16(), Port: int(target.Port())}
 	}
 	fd, e := unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, unix.IPPROTO_TCP)
 	if e != nil {
@@ -142,6 +147,9 @@ func tcpHop(ctx context.Context, ip netip.Addr, ttl int) (Hop, bool, error) {
 		}
 	}
 	if e == nil {
+		if _, pe := unix.Getpeername(fd); pe != nil {
+			return h, false, pe
+		}
 		h.Address = ip.String()
 		h.MS = number(float64(time.Since(start)) / 1e6)
 		return h, true, nil

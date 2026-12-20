@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -433,11 +434,15 @@ func run(ctx context.Context, c Config, path string, port int) error {
 	log.Print("Local access key file: ", path+".key")
 	h := http.Server{Handler: s.handler(), ReadTimeout: 25 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 35 * time.Second, MaxHeaderBytes: 8192}
 	ctx, cancel := context.WithCancel(ctx)
-	if c.fullHealthPolicy != "" {
-		s.fullHealth, e = v65MakeOptionalPanel(ctx, db, c.fullHealthPolicy)
-		if e != nil {
-			cancel()
-			return e
+	s.fullHealth, e = v65MakeOptionalPanel(ctx, db, c.fullHealthPolicy)
+	if e != nil && c.fullHealthPolicy != "" {
+		// Full-health reporting is optional; its storage must not
+		// interrupt basic monitoring.
+		log.Print("Full health report storage unavailable")
+	}
+	if s.fullHealth != nil && s.fullHealth.worker != nil {
+		s.fullHealth.worker.admit = func() (func(), error) {
+			return v65AdmitAgainstScheduled(s.ctx, len(c.Returns) != 0, time.Now())
 		}
 	}
 	s.firstRoutes()
@@ -494,6 +499,25 @@ func run(ctx context.Context, c Config, path string, port int) error {
 		return h.Shutdown(stop)
 	}
 }
+
+// Allow a root/operator-created companion policy alongside the selected local
+// config without modifying the service unit, its privileges or the main JSON.
+// Nothing is auto-enabled when there is no explicit config file or companion.
+func fullHealthPolicyPath(explicit, config string) string {
+	if explicit != "" || config == "" {
+		return explicit
+	}
+	abs, err := filepath.Abs(config)
+	if err != nil {
+		return ""
+	}
+	companion := abs + ".full-health.json"
+	if _, err := os.Lstat(companion); err == nil {
+		return companion
+	}
+	return ""
+}
+
 func main() {
 	syscall.Umask(0077)
 	if len(os.Args) == 2 && os.Args[1] == "check" {
@@ -537,14 +561,14 @@ func main() {
 		}
 		f.Close()
 	}
-	c.fullHealthPolicy = *full
+	c.fullHealthPolicy = fullHealthPolicyPath(*full, *file)
 	if *fullCheck {
-		if *full == "" {
+		if c.fullHealthPolicy == "" {
 			log.Fatal("a local full-check policy is required")
 		}
 		dry, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
-		if e := v65ValidateLocalConfig(dry, *full); e != nil {
+		if e := v65ValidateLocalConfig(dry, c.fullHealthPolicy); e != nil {
 			log.Fatal(e)
 		}
 		fmt.Println("VPSLens full health policy and tool preflight OK (no probes sent)")

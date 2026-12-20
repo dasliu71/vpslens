@@ -7,6 +7,9 @@ community directory or create a browser control for arbitrary test targets.
 An operator may provide a locally stored JSON policy through
 `-full-health-policy /absolute/private/file.json`. Use
 `-validate-full-health -full-health-policy /absolute/private/file.json` first.
+A private file named `<config>.full-health.json` beside an explicitly
+selected local config is equivalent; the explicit flag wins. This avoids
+editing a deployed unit or loosening its privileges.
 This checks the policy, selected source on the accounting interface, existing
 socket prerequisites and verified tools. No target probe, upload, or download
 is sent by that check. Do not use this option on an existing production unit
@@ -73,3 +76,19 @@ In this version's overseas-VPS preflight, the official Ookla CLI returned
 only supplied local US sites. No valid mainland result was obtained; US
 results were not substituted. The exact reason for provider-side server
 selection was not independently confirmed.
+
+To use unprivileged Linux sockets explicitly, specify
+`"RouteEngine":"linux-native-v1"` and omit `RouteTool`. This never grants
+raw-socket privileges or invokes an external route tool. UDP uses its own
+error queue; TCP uses per-hop TTL and only reports ICMP errors the kernel
+actually exposes to that TCP socket. A connected TCP endpoint with no
+intermediate-hop evidence is recorded as endpoint-only and does not satisfy
+the full route gate. Do not combine TCP and UDP evidence. Runs from
+different engines are not comparable. The older verified NextTrace option
+continues to require pre-existing privileges and is not needed for ordinary
+monitoring.
+
+An expired or removed measurement approval blocks new tests and does not
+discard existing reports or block the ordinary panel. After an interrupted
+process, readback preserves the last recorded progress and does not replay a
+bandwidth test automatically.

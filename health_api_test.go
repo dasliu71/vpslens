@@ -15,6 +15,7 @@ import (
 func TestHealthAuthAndIdempotence(t *testing.T) {
 	s := newServer(testDB(t), Config{Name: "fixture"})
 	s.health.ctx = context.Background()
+	s.health.routeClock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
 	s.admin = strings.Repeat("a", 40)
 	h := s.handler()
 	req := func(method, path, body string, cookie *http.Cookie) *httptest.ResponseRecorder {

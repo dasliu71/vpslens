@@ -161,12 +161,12 @@ func v65SafeLatency(row v65LatencyResult) (v65Evidence, error) {
 func v65SafeRoute(row v65RouteResult) (v65Evidence, error) {
 	if !slices.Contains(healthRegions, row.Province) || !slices.Contains(healthCarriers, row.Carrier) ||
 		!slices.Contains([]string{"tcp", "udp"}, row.Protocol) ||
-		!slices.Contains([]string{"reached", "unconfirmed", "not-run", "cancelled", "tool-timeout", "tool-failed", "missing-evidence"}, row.Status) {
+		!slices.Contains([]string{"reached", "unconfirmed", "not-run", "cancelled", "tool-timeout", "tool-failed", "missing-evidence", "endpoint-only"}, row.Status) {
 		return v65Evidence{}, errors.New("invalid route evidence")
 	}
 	clean := v65PublicRoute{Province: row.Province, Carrier: row.Carrier, Protocol: row.Protocol, Status: row.Status, At: row.Started}
 	if row.Trace != nil {
-		clean.Reached = row.Trace.Reached && row.Status == "reached"
+		clean.Reached = row.Trace.Reached && (row.Status == "reached" || row.Status == "endpoint-only")
 		clean.Visible = min(64, max(0, row.Trace.Visible))
 		cleanHopLabel := func(v string) string {
 			for _, as := range []uint32{4134, 4809, 23764, 9929, 10099, 4837, 58453, 58807, 9808} {
@@ -179,7 +179,7 @@ func v65SafeRoute(row v65RouteResult) (v65Evidence, error) {
 			}
 			return ""
 		}
-		if proof := row.Trace.Details; proof != nil {
+		if proof := row.Trace.Details; proof != nil && row.Status != "endpoint-only" {
 			clean.ConflictingEvidence = proof.Conflict
 			if !proof.Conflict {
 				clean.Backbone = cleanHopLabel(proof.International)

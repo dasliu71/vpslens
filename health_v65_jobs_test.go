@@ -154,3 +154,30 @@ func TestV65WorkerAttemptsLaterStagesAfterPartialMeasurement(t *testing.T) {
 		t.Fatalf("later checks did not run or acceptance overstated: %+v, %v, %v", run, stageCalls, e)
 	}
 }
+
+func TestV65ScheduledWindowAndExistingDiagnosticsTakePriority(t *testing.T) {
+	w := newWorker()
+	before := time.Date(2026, 12, 20, 12, 50, 0, 0, time.UTC)
+	if _, err := v65AdmitAgainstScheduled(w, true, before); err != errV65ProbeBusy {
+		t.Fatalf("scheduled window not protected: %v", err)
+	}
+	early := before.Add(-time.Hour)
+	w.running.Store(true)
+	if _, err := v65AdmitAgainstScheduled(w, true, early); err != errV65ProbeBusy {
+		t.Fatalf("queued routine check not protected: %v", err)
+	}
+	w.running.Store(false)
+	release, err := v65AdmitAgainstScheduled(w, true, early)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v65AdmitAgainstScheduled(w, false, early); err != errV65ProbeBusy {
+		t.Fatalf("active shared lock not protected: %v", err)
+	}
+	release()
+	release, err = v65AdmitAgainstScheduled(w, false, early)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}

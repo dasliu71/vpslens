@@ -24,6 +24,7 @@ type v65Workflow struct {
 	dial           tcpDial
 	latencySpacing time.Duration
 	routes         v65RouteAdapter
+	routeRevision  string
 	entrances      []EntranceRecord
 	speed          v65ThroughputAdapter
 	limits         v65TransferLimits

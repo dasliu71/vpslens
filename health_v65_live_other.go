@@ -10,7 +10,10 @@ import (
 
 var errV65LinuxRequired = errors.New("full health runner requires Linux; ordinary monitoring is unaffected")
 
-func v65MakeOptionalPanel(context.Context, *sql.DB, string) (*v65Panel, error) {
+func v65MakeOptionalPanel(_ context.Context, _ *sql.DB, path string) (*v65Panel, error) {
+	if path == "" {
+		return nil, nil
+	}
 	return nil, errV65LinuxRequired
 }
 func v65ValidateLocalConfig(context.Context, string) error { return errV65LinuxRequired }

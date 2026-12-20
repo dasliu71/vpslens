@@ -74,7 +74,7 @@ func TestV65WorkflowConnectsStagesAndSavesAllFixtureReportEntries(t *testing.T) 
 		},
 		routes: v65FakeRoute(func(_ context.Context, a netip.AddrPort, _ string) (v65RouteProbe, error) {
 			routes++
-			return v65RouteProbe{true, true, []Hop{{TTL: 1, Address: a.Addr().String(), MS: number(3)}}}, nil
+			return v65RouteProbe{Attempted: true, DestinationConfirmed: true, Hops: []Hop{{TTL: 1, Address: a.Addr().String(), MS: number(3)}}}, nil
 		}),
 		speed: v65WorkflowSpeed{calls: &speeds, bytes: &bytes}, limits: v65TransferLimits{MaxPayload: 8000, MinPayload: 1000, MinDuration: time.Millisecond, Timeout: 2 * time.Second},
 	}

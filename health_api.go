@@ -22,7 +22,8 @@ const healthLeaseBytes = 20 * 1024
 var healthToken = regexp.MustCompile("^[a-zA-Z0-9_-]{16,64}$")
 
 type healthControl struct {
-	measurement *healthBatch // internal fixture injection; production uses fixed runner
+	measurement *healthBatch     // internal fixture injection; production uses fixed runner
+	routeClock  func() time.Time // deterministic schedule-boundary fixtures
 	ctx         context.Context
 	mu          sync.Mutex
 	current     string
@@ -405,7 +406,11 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 	if retry != nil {
 		report.Parent = retry.ID
 	}
-	if len(s.cfg.Returns) > 0 && (s.ctx.running.Load() || time.Until(nextRoute(time.Now())) <= 5*time.Minute) || !s.ctx.diagnostic.TryLock() {
+	scheduleNow := time.Now()
+	if c.routeClock != nil {
+		scheduleNow = c.routeClock()
+	}
+	if len(s.cfg.Returns) > 0 && (s.ctx.running.Load() || nextRoute(scheduleNow).Sub(scheduleNow) <= 5*time.Minute) || !s.ctx.diagnostic.TryLock() {
 		w.WriteHeader(409)
 		return
 	}

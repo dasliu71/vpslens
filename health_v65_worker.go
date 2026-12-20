@@ -12,6 +12,21 @@ type v65SaveEvidence func(v65Evidence) error
 
 // A fully attempted stage can fall short without suppressing all later work.
 var errV65StagePartial = errors.New("full check stage did not meet acceptance")
+var errV65ProbeBusy = errors.New("another or scheduled diagnosis has priority")
+
+const v65JobTimeout = 20 * time.Minute
+
+func v65AdmitAgainstScheduled(w *routeWorker, scheduled bool, now time.Time) (func(), error) {
+	if (scheduled && (w.running.Load() || nextRoute(now).Sub(now) <= v65JobTimeout+time.Minute)) || !w.diagnostic.TryLock() {
+		return nil, errV65ProbeBusy
+	}
+	// A scheduled/first-run trigger may have queued since the first check.
+	if scheduled && w.running.Load() {
+		w.diagnostic.Unlock()
+		return nil, errV65ProbeBusy
+	}
+	return w.diagnostic.Unlock, nil
+}
 
 type v65JobStage struct {
 	// Run reports results synchronously from a single goroutine and obeys
@@ -25,6 +40,7 @@ type v65JobWorker struct {
 	fingerprint      string
 	receipt          string
 	measurementScope string
+	admit            func() (func(), error)
 	mu               sync.Mutex
 	id               string
 	cancel           context.CancelFunc
@@ -49,15 +65,25 @@ func (w *v65JobWorker) startInBatch(lifetime context.Context, id, batch string, 
 	if w.closed || w.id != "" {
 		return false, nil
 	}
+	release := func() {}
+	if w.admit != nil {
+		var e error
+		release, e = w.admit()
+		if e != nil {
+			return false, e
+		}
+	}
 	started, err := w.store.startWithBatch(id, w.fingerprint, w.receipt, batch, time.Now())
 	if err != nil || !started {
+		release()
 		return started, err
 	}
-	ctx, cancel := context.WithTimeout(lifetime, 20*time.Minute)
+	ctx, cancel := context.WithTimeout(lifetime, v65JobTimeout)
 	w.id, w.cancel, w.done = id, cancel, make(chan struct{})
 	go func() {
 		defer func() {
 			cancel()
+			release()
 			w.mu.Lock()
 			close(w.done)
 			w.id, w.cancel, w.done = "", nil, nil
