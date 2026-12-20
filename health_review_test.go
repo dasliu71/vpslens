@@ -203,8 +203,21 @@ func TestReviewRemoteExpiryWithoutBrowser(t *testing.T) {
 		t.Fatal(e)
 	}
 	s.agentHealth.jobs = map[string]*remoteHealth{"one": {lease: healthLease{Run: r.ID, Expires: now, Claimed: true}, contact: now - 50}}
+	if _, e := s.db.Exec(`CREATE TRIGGER remote_fault BEFORE UPDATE ON health_runs BEGIN SELECT RAISE(ABORT,'fixture'); END`); e != nil {
+		t.Fatal(e)
+	}
 	s.reconcileHealth(now)
+	w := httptest.NewRecorder()
+	s.remoteHealthAPI(w, httptest.NewRequest("GET", "/api/health?summary=1", nil), "one")
+	var summary HealthSummary
+	if w.Code != 200 || decode(w.Body, &summary) != nil || summary.State != "storage-pending" {
+		t.Fatal(w.Code, summary)
+	}
+	if _, e := s.db.Exec("DROP TRIGGER remote_fault"); e != nil {
+		t.Fatal(e)
+	}
 	s.reconcileHealth(now + 1)
+	s.reconcileHealth(now + 2)
 	out, e := findHealth(s.db, "one", r.ID, false)
 	if e != nil || out.State != "transport-interrupted" || out.Ended != now {
 		t.Fatal(out, e)

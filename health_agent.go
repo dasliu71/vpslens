@@ -33,6 +33,7 @@ type remoteHealth struct {
 	lease    healthLease
 	progress bool
 	contact  int64
+	pending  *HealthRun
 	assembly healthAssembly
 }
 type agentHealthControl struct {
@@ -84,7 +85,7 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 		job.contact = now
 	}
 	if in.Checkpoint != nil {
-		if in.Claim != "" || in.Chunk != nil || job == nil || !job.progress || !job.lease.Claimed || job.lease.Expires <= now || in.Checkpoint.Run != job.lease.Run {
+		if in.Claim != "" || in.Chunk != nil || job == nil || job.pending != nil || !job.progress || !job.lease.Claimed || job.lease.Expires <= now || in.Checkpoint.Run != job.lease.Run {
 			w.WriteHeader(409)
 			return
 		}
@@ -102,7 +103,7 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Chunk == nil {
-		if job == nil || job.lease.Expires <= now || job.assembly.complete {
+		if job == nil || job.lease.Expires <= now || job.assembly.complete || job.pending != nil {
 			w.WriteHeader(204)
 			return
 		}
@@ -111,7 +112,7 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, lease)
 		return
 	}
-	if job == nil || job.lease.Expires <= now || !job.lease.Claimed {
+	if job == nil || job.lease.Expires <= now || !job.lease.Claimed || job.pending != nil {
 		w.WriteHeader(409)
 		return
 	}
@@ -182,8 +183,13 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		timedOut := m.Status == "timeout" && len(m.Attempts) < healthAttempts
 		m.Province, m.Carrier, m.Protocol, m.Family = t.Province, t.Carrier, t.Protocol, t.Family
 		summarizeHealth(&m)
+		if timedOut {
+			m.Status = "timeout"
+			existing.State = "timeout"
+		}
 
 		for _, old := range prior {
 			if old.ID == m.ID && !healthAttemptPrefix(old.Attempts, m.Attempts) {
@@ -202,7 +208,10 @@ func (s *server) healthAgentAPI(w http.ResponseWriter, r *http.Request) {
 	existing.Ended = now
 	existing.Stats = summarizeHealthRun(existing)
 	if e = updateHealth(s.db, node, existing); e != nil {
-		w.WriteHeader(500)
+		// The fully verified terminal snapshot can be retried by the hub
+		// without accepting further result writes or dispatching another lease.
+		job.pending = &existing
+		w.WriteHeader(503)
 		return
 	}
 	job.assembly = next
@@ -217,6 +226,12 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 	now := time.Now().Unix()
 	if r.Method == http.MethodGet {
 		if r.URL.Query().Get("summary") == "1" {
+			if job != nil && job.pending != nil {
+				v := summarizeHealthRun(*job.pending)
+				v.State = "storage-pending"
+				jsonOut(w, v)
+				return
+			}
 			summary, e := healthSummary(s.db, node)
 			if e != nil {
 				w.WriteHeader(500)
@@ -241,6 +256,14 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 			w.WriteHeader(500)
 			return
 		}
+		if job != nil && job.pending != nil {
+			for i := range list {
+				if list[i].ID == job.pending.ID {
+					list[i] = *job.pending
+					list[i].State = "storage-pending"
+				}
+			}
+		}
 		jsonOut(w, list)
 		return
 	}
@@ -255,7 +278,7 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 	}
 	switch in.Action {
 	case "cancel":
-		if job == nil || job.lease.Run != in.ID || job.assembly.complete {
+		if job == nil || job.lease.Run != in.ID || job.assembly.complete || job.pending != nil {
 			w.WriteHeader(404)
 			return
 		}
@@ -268,7 +291,8 @@ func (s *server) remoteHealthAPI(w http.ResponseWriter, r *http.Request, node st
 		existing.Ended = now
 		settleHealthRun(&existing)
 		if e = updateHealth(s.db, node, existing); e != nil {
-			w.WriteHeader(500)
+			job.pending = &existing
+			w.WriteHeader(202)
 			return
 		}
 		delete(c.jobs, node)
@@ -450,15 +474,19 @@ func agentHealthLoopWith(ctx context.Context, c Config, worker *routeWorker, cli
 			var lk sync.Mutex
 			result := map[string]HealthMeasurement{}
 			measure, finishMeasure := context.WithTimeout(run, 5*time.Minute)
-			dirty := make(chan HealthMeasurement, 465)
+			// Discard unacknowledged checkpoint backlog on a slow link;
+			// the bounded terminal chunks still contain all measured rows.
+			checkpointCtx, stopCheckpoint := context.WithCancel(run)
+			defer stopCheckpoint()
+			dirty := make(chan HealthMeasurement, 16)
 			flushed := make(chan struct{})
 			go func() {
 				defer close(flushed)
 				for v := range dirty {
-					if run.Err() != nil {
+					if checkpointCtx.Err() != nil {
 						return
 					}
-					_, _ = exchange(run, "", nil, &healthCheckpoint{Run: job.Run, Row: v})
+					_, _ = exchange(checkpointCtx, "", nil, &healthCheckpoint{Run: job.Run, Row: v})
 				}
 			}()
 			runner.run(measure, targets, func(v HealthMeasurement) {
@@ -473,6 +501,7 @@ func agentHealthLoopWith(ctx context.Context, c Config, worker *routeWorker, cli
 					}
 				}
 			})
+			stopCheckpoint()
 			close(dirty)
 			<-flushed
 			finishMeasure()
@@ -532,6 +561,12 @@ func (s *server) reconcileHealth(now int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for node, job := range c.jobs {
+		if job.pending != nil {
+			if updateHealth(s.db, node, *job.pending) == nil {
+				delete(c.jobs, node)
+			}
+			continue
+		}
 		if job.lease.Expires > now {
 			continue
 		}
@@ -551,6 +586,7 @@ func (s *server) reconcileHealth(now int64) {
 			r.Ended = now
 			settleHealthRun(&r)
 			if updateHealth(s.db, node, r) != nil {
+				job.pending = &r
 				continue
 			}
 		}
