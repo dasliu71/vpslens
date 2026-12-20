@@ -100,6 +100,7 @@ func summarizeHealth(m *HealthMeasurement) {
 }
 
 type NetworkSettings struct {
+	MTU                                           int `json:",omitempty"`
 	Congestion, DefaultQueue, TCPReceive, TCPSend string
 }
 
@@ -117,7 +118,15 @@ func readNetworkSettings() NetworkSettings {
 		}
 		return strings.Join(strings.Fields(string(buf[:n])), " ")
 	}
-	return NetworkSettings{
+	mtu := 0
+	if n, e := net.Interfaces(); e == nil {
+		for _, v := range n {
+			if v.Flags&net.FlagUp != 0 && v.Flags&net.FlagLoopback == 0 && v.MTU > 0 && (mtu == 0 || v.MTU < mtu) {
+				mtu = v.MTU
+			}
+		}
+	}
+	return NetworkSettings{MTU: mtu,
 		Congestion:   read("/proc/sys/net/ipv4/tcp_congestion_control"),
 		DefaultQueue: read("/proc/sys/net/core/default_qdisc"),
 		TCPReceive:   read("/proc/sys/net/ipv4/tcp_rmem"),

@@ -66,7 +66,6 @@ export function sample(path: string) {
       Disk: 64000000000,
       TraceCount: 3,
     },
-    CanSpeed: false,
     CanTrace: false,
   }
   switch (url.pathname) {

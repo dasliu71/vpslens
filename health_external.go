@@ -248,6 +248,8 @@ type HealthSpeedEndpoint struct {
 	Endpoint   HealthHTTPS
 }
 type HealthExternalResult struct {
+	Holder                   string `json:",omitempty"`
+	Neighbours               int    `json:",omitempty"`
 	Mapping                  string `json:",omitempty"`
 	Kind, ID, Region, Status string
 	BGP                      *HealthBGP `json:",omitempty"`

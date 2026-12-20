@@ -79,3 +79,29 @@ func TestHealthSTUNTransactionAndMapping(t *testing.T) {
 		t.Fatal("accepted replay from incorrect transaction")
 	}
 }
+
+func TestShortTransferLimits(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/down":
+			w.Write(make([]byte, 4<<20))
+		case "/up":
+			n, err := io.Copy(io.Discard, r.Body)
+			if err != nil || n != 1<<20 {
+				w.WriteHeader(400)
+			}
+		default:
+			http.Redirect(w, r, "/down", http.StatusFound)
+		}
+	}))
+	defer s.Close()
+	c := s.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	b, err := shortTransfer(context.Background(), c, s.URL+"/down", s.URL+"/up")
+	if err != nil || b.DownloadBytes != 4<<20 || b.UploadBytes != 1<<20 {
+		t.Fatal(err, b)
+	}
+	if _, err = shortTransfer(context.Background(), c, s.URL+"/other", s.URL+"/up"); err == nil {
+		t.Fatal("redirect accepted")
+	}
+}

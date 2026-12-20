@@ -11,7 +11,6 @@ export type Device = {
   Online: boolean
   CanTrace: boolean
   Tracing?: boolean
-  CanSpeed: boolean
   Role?: string
   Country?: string
   Bandwidth?: string
@@ -30,22 +29,6 @@ export type Device = {
     Cores: number
     TraceCount: number
   }
-}
-export type Speed = {
-  Node: string
-  Network: string
-  Path: string
-  Mode: string
-  Batch: string
-  At: number
-  Latency: number | null
-  Jitter: number | null
-  Down: number | null
-  Up: number | null
-  Loaded: number | null
-  Failure?: string
-  Errors: number
-  Attempts: number
 }
 export type RouteEvidence = {Foreign:string;International:string;Entrance:string;Access:string;Source:string;Revision:string;MeasuredAt:number;Conflict:boolean}
 export type Quality = {Transit:string;Raw:string;Line:string;EntryTTL:number;EntryAS:number;Approximate:boolean}
@@ -90,16 +73,6 @@ export const stamp = (s: number) =>
         hour12: false,
       })
     : tr('未记录')
-export const pathNames: Record<string, string> = {
-  unknown: tr('路径未确认'),
-  direct: tr('直连 · 自报'),
-  proxy: tr('经代理 · 自报'),
-}
-export const modeNames: Record<string, string> = {
-  quick: language === 'zh' ? '仅测延迟' : 'Latency only',
-  standard: tr('标准测速'),
-  deep: tr('深度测速'),
-}
 export const val = (n?: number | null, digits = 1) =>
   n == null ? '—' : String(Number(n.toFixed(digits)))
 export async function api<T>(path: string, payload?: unknown): Promise<T> {

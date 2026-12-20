@@ -7,8 +7,6 @@ import {
   stamp,
   val,
   median,
-  pathNames,
-  modeNames,
   type Device,
   type Route,
 

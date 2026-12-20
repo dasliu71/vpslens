@@ -6,16 +6,22 @@ const props = defineProps<{ node: string; nodes: string[] }>()
 const emit = defineEmits<{ back: [] }>()
 type Sample = { MS: number | null; Failure: string }
 type Result = { Planned?:number; ID: string; Province: string; Carrier: string; Protocol: string; Family: string; Attempts: Sample[]; Median: number | null; Status: string; Finished?:boolean; ValidSamples?:number }
-type Network = { Congestion: string; DefaultQueue: string; TCPReceive: string; TCPSend: string }
+type Network = { MTU?:number; Congestion: string; DefaultQueue: string; TCPReceive: string; TCPSend: string }
 type Path = { CacheError?:boolean; Observations?:Path["Trace"][]; ID: string; Mode:string; Source?:string; Status:string; Tier:string; Trace?: { Quality?:import("./client").Quality; Hops?:{TTL:number;Address:string;AS:number;MS:number|null}[]; At?:number; Reached:boolean; Visible:number; Alternate:string; Segment:string; Tail:string; Attempts?: {Method:string; Status:string; Visible:number}[]; LegacyEvidence?:{Source:string;Revision:string}; Reinterpretation?:{InterpretedAt:number; Details:{Entrance:string;Source:string;Revision:string;Conflict:boolean}}; Details?: {International:string; Entrance:string; Access:string; LastVisible?:string; Source:string; Revision?:string; Conflict:boolean} } }
-type ExternalResult={Kind:string;ID:string;Region:string;Status:string;Family?:string;Protocol?:string;MeasuredAt?:number;Mapping?:string;BGP?:{Prefix:string;Origin:number};Speed?:{DownloadBytes:number;UploadBytes:number;DownloadMS:number;UploadMS:number}}
+type ExternalResult={Holder?:string;Neighbours?:number;Kind:string;ID:string;Region:string;Status:string;Family?:string;Protocol?:string;MeasuredAt?:number;Mapping?:string;BGP?:{Prefix:string;Origin:number};Speed?:{DownloadBytes:number;UploadBytes:number;DownloadMS:number;UploadMS:number}}
 type Run = { Stats?:{Done:number; Failed:number; Configured:number; Unexecuted?:number; Budget?:number; Unconfirmed?:number}; SelectedIDs?:string[]; Coverage?:{Province:string; Carrier:string}[]; Batch?:string; TargetSet?:string; Paths?:Path[]; External?:ExternalResult[]; ID: string; Mode: string; Family: string; Protocol: string; State: string; Configured: number; CatalogVersion?: string; Started: number; Ended: number; Results: Result[]; Network: Network }
 type Target = { ID: string; Alias: string; Province: string; Carrier: string; Protocol: string; Family: string }
-type Catalog = { Directory?:boolean; ReturnTargets?: {ID:string; Family:string}[]; Remote?:boolean; Ready?:boolean; Queries?:boolean; Bandwidth?:{ID:string;Region:string}[]; Regions: string[]; Carriers: string[]; Targets: Target[] | null }
+type Catalog = { PublicServices?:boolean; Directory?:boolean; ReturnTargets?: {ID:string; Family:string}[]; Remote?:boolean; Ready?:boolean; Queries?:boolean; Bandwidth?:{ID:string;Region:string}[]; Regions: string[]; Carriers: string[]; Targets: Target[] | null }
 const t = (zh: string, en: string) => language === 'en' ? en : zh
 const runs = ref<Run[]>([]), selected = ref(''), previous = ref(''), mode = ref('common'), protocol = ref('tcp'), family = ref('IPv4'), ids = ref<string[]>([]), detailID = ref(''), waiting = ref(false), error = ref(''), catalog = ref<Catalog>(), preview = ref('')
 const failedBatch=ref<{node:string; payload:Record<string,unknown>; reason:string}[]>([])
 const peer=ref(''),peerRuns=ref<Run[]>([]),batchNodes=ref<string[]>([])
+function preset(full:boolean){
+ mode.value='national';protocol.value='tcp';batchNodes.value=[];consent.value=false;acceptBandwidth.value=false
+ routes.value=catalog.value?.Directory?'matrix':'retest'
+ queries.value=false
+ bandwidth.value=full?(catalog.value?.Bandwidth||[]).slice(0,3).map(x=>x.ID):[]
+}
 const area=ref("JX"),consent=ref(false)
 const directory=computed(()=>!!catalog.value?.Directory&&mode.value==="national"&&protocol.value==="tcp"&&!catalog.value?.Remote)
 const routes = ref('reference'), routeIDs=ref<string[]>([]), queries=ref(false), bandwidth=ref<string[]>([]), acceptBandwidth=ref(false)
@@ -93,7 +99,7 @@ async function submit(action:string) {
   }else if(retry){
    await startBatch([{node,payload:{Action:'start',Token:crypto.randomUUID(),RetryOf:id}}],u)
   }else{
-   const options={...(directory.value&&!batch?{UseDirectory:consent.value,Region:area.value}:{}),Action:'start',...(batch?{Batch:batch}:{}),Mode:mode.value,Family:family.value,Protocol:protocol.value,Routes:catalog.value?.Remote||batch?'skip':routes.value,...(!batch&&!catalog.value?.Remote&&routes.value==='deep'?{RouteIDs:[...routeIDs.value]}:{}),External:!batch&&queries.value,Bandwidth:batch?[]:[...bandwidth.value],AcceptBandwidth:!batch&&acceptBandwidth.value,Targets:mode.value==='custom'?[...ids.value]:[]}
+   const options={...(!batch&&catalog.value?.PublicServices?{PublicServices:true}:{}),...(directory.value&&!batch?{UseDirectory:consent.value,Region:area.value}:{}),Action:'start',...(batch?{Batch:batch}:{}),Mode:mode.value,Family:family.value,Protocol:protocol.value,Routes:catalog.value?.Remote||batch?'skip':routes.value,...(!batch&&!catalog.value?.Remote&&routes.value==='deep'?{RouteIDs:[...routeIDs.value]}:{}),External:!batch&&queries.value,Bandwidth:batch?[]:[...bandwidth.value],AcceptBandwidth:!batch&&acceptBandwidth.value,Targets:mode.value==='custom'?[...ids.value]:[]}
    await startBatch(nodes.map(n=>({node:n,payload:{...options,Token:crypto.randomUUID()}})),u)
 
   }
@@ -142,6 +148,30 @@ watch([mode,protocol,family,()=>props.node],()=>{consent.value=false;if(routes.v
 onMounted(()=>{mounted=true;void reload(true);if(!demo)tick=window.setInterval(()=>{if(!document.hidden)void reload()},2500)})
 onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
 
+const formats=['PNG','HTML','TXT'] as const
+function share(format:typeof formats[number]){
+ if(!matches(previewKey.value)||!preview.value)return
+ const r=JSON.parse(preview.value) as Run
+ const lines=['VPSLens  /  '+stamp(r.Started),r.Family+'  ·  '+r.Protocol+'  ·  '+name(r.State),'',t('延迟 · 中位数','Latency · median')]
+ r.Results.forEach((m,i)=>lines.push([m.Province||'#'+(i+1),m.Carrier,m.Median==null?name(m.Status):m.Median.toFixed(1)+' ms'].join('  ')))
+ if(r.Paths?.length)lines.push('',t('回程 · 算法推断','Route estimates'))
+ r.Paths?.forEach((p,i)=>{const q=(p as {Quality?:import('./client').Quality}).Quality;lines.push('#'+(i+1)+'  '+(q?q.Transit+' → '+q.Line:'—')+'  '+name(p.Status))})
+ r.External?.forEach(x=>lines.push(x.Kind+'  '+name(x.Status)+(x.Speed&&x.Status==='success'?'  ↓'+rate(x.Speed.DownloadBytes,x.Speed.DownloadMS)+' ↑'+rate(x.Speed.UploadBytes,x.Speed.UploadMS)+' Mbps':'')))
+ lines.push('','IP Geolocation by DB-IP · db-ip.com')
+ const save=(file:Blob)=>{const url=URL.createObjectURL(file);const a=document.createElement('a');a.href=url;a.download='vpslens-report.'+format.toLowerCase();a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+ if(format==='PNG'){
+ const c=document.createElement('canvas');c.width=840;c.height=84+lines.length*48;const g=c.getContext('2d');if(!g)return
+ g.fillStyle='#102948';g.fillRect(0,0,c.width,c.height)
+ lines.forEach((s,i)=>{g.fillStyle=i===0?'#7bf4df':'#f3f7ff';g.font=i===0?'bold 34px sans-serif':'26px sans-serif';g.fillText(s,32,55+i*48,770)})
+ c.toBlob(b=>{if(b)save(b)});return
+ }
+ let text=lines.join('\n')
+ if(format==='HTML'){
+ const pre=document.createElement('pre');pre.textContent=text
+ text='<meta charset=utf-8><meta name="viewport" content="width=device-width"><title>VPSLens</title><style>pre{white-space:pre-wrap;font:16px/1.8 system-ui;color:#143564}</style>'+pre.outerHTML+'<a href="https://db-ip.com" rel="noreferrer">IP Geolocation by DB-IP</a>'
+ }
+ save(new Blob([text],{type:format==='HTML'?'text/html':'text/plain'}))
+}
 const tab=ref(0), showForm=ref(false), order=ref('all')
 const tabs=[t('概览','Home'),t('延迟','RTT'),t('回程','Routes'),t('测速','Speed'),t('网络','Info')]
 const externalRows=computed(()=>(report.value?.External||[]).filter(x=>(x.Kind==='bandwidth')===(tab.value===3)))
@@ -170,6 +200,7 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
  <p v-if="error" class="bad" role="alert">{{ error }}</p>
  <button v-if="failedBatch.length" :disabled="waiting" @click="submit('retry-batch')">{{t('仅重试未启动节点','Retry only nodes that did not start')}}</button>
 <button class="link" v-if="!demo&&!running" @click="showForm=!showForm">{{showForm?t('收起选项','Hide options'):t('选择体检项目','Configure check')}}</button> <form v-if="showForm&&!demo && !running && (!catalog?.Remote || catalog?.Ready)" class="health-controls" @submit.prevent="submit('start')">
+  <div v-if="!catalog?.Remote"><button class="link" type="button" @click="preset(false)">{{t('快速体检','Quick')}}</button> · <button type="button" class="link" @click="preset(true)">{{t('完整体检','Full')}}</button><p>{{t('可自定义项目。外部查询及流量另行勾选确认。','Customize below. Confirm optional lookups and transfers separately.')}}</p></div>
   <label>{{ t('模式','Mode') }}<select v-model="mode"><option v-if="!catalog?.Remote" value="common">{{ t('常用目标','Common targets') }}</option><option value="national">{{ t('全国三网','National matrix') }}</option><option value="custom">{{ t('自定义','Custom') }}</option></select></label>
   <label>{{ t('地址族','Address family') }}<select v-model="family"><option>IPv4</option><option>IPv6</option></select></label>
   <label>{{ t('测量协议','Protocol') }}<select v-model="protocol"><option value="tcp">{{ t('TCP 建连','TCP connect') }}</option><option value="icmp">ICMP</option></select></label>
@@ -181,9 +212,9 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
    <p>{{t('同批只比较目标、地址族和协议一致且五分钟内启动的报告。','Only compare matching target sets, address families and protocols started within five minutes of each other.') }}</p>
   </fieldset>
   <fieldset v-if="!batchNodes.length && (catalog?.Queries || catalog?.Bandwidth?.length)"><legend>{{t('可选外部服务（默认关闭）','Optional external services (off by default)')}}</legend>
-   <label v-if="catalog?.Queries"><input type="checkbox" v-model="queries">{{t('允许已配置的出口、BGP 和 STUN 查询；服务方可见出口地址','Allow configured egress, BGP and STUN lookups; providers can see the egress address')}}</label>
-   <label v-for="x in catalog?.Bandwidth" :key="x.ID"><input type="checkbox" v-model="bandwidth" :value="x.ID">{{t('带宽','Bandwidth')}} · {{x.ID}}</label>
-   <label v-if="bandwidth.length"><input type="checkbox" v-model="acceptBandwidth">{{t('确认每个端点下载 4 MiB、上传 1 MiB（另计协议开销）','Confirm 4 MiB download + 1 MiB upload per endpoint (plus protocol overhead)')}}</label>
+   <p v-if="catalog?.PublicServices">{{t('可选公开服务 · ipify、RIPEstat、Google STUN。外部服务可见出口 IP。测速仅选有权使用的节点，最多三个。','Optional ipify, RIPEstat and Google STUN queries disclose egress IP. Select up to three permitted transfer sites.')}}</p><label v-if="catalog?.Queries"><input type="checkbox" v-model="queries">{{t('允许已配置的出口、BGP 和 STUN 查询；服务方可见出口地址','Allow configured egress, BGP and STUN lookups; providers can see the egress address')}}</label>
+   <label v-for="x in catalog?.Bandwidth" :key="x.ID"><input type="checkbox" v-model="bandwidth" :disabled="bandwidth.length>=3&&!bandwidth.includes(x.ID)" :value="x.ID">{{t('带宽','Bandwidth')}} · {{x.ID}} {{x.Region}}</label>
+   <p v-if="bandwidth.length">{{5*bandwidth.length}} MiB · {{t('应用层双向传输，外加协议开销。公开站点上传仅校验 HTTP 响应。','Application payload plus overhead. Public uploads use HTTP status, not byte receipts.')}}</p><label v-if="bandwidth.length"><input type="checkbox" v-model="acceptBandwidth">{{t('确认每个端点下载 4 MiB、上传 1 MiB（另计协议开销）','Confirm 4 MiB download + 1 MiB upload per endpoint (plus protocol overhead)')}}</label>
   </fieldset>
   <fieldset v-if="directory"><legend>{{t('省级目录 · 31 × 3','Regional directory · 31 × 3')}}</legend>
 <label v-if="routes==='matrix'">{{t('北京、上海、广州及','Beijing, Shanghai, Guangzhou plus')}}<select v-model="area"><option v-for="p in regions.filter(x=>!['BJ','SH','GD'].includes(x))" :key="p" :value="p">{{regionName(p)}}</option></select></label>
@@ -196,7 +227,7 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
  <div v-if="report" class="health-report">
 <nav class="quality-nav"><button v-for="(text,i) in tabs" :key="i" :aria-pressed="tab===i" @click="tab=i">{{text}}</button></nav>
 <div class="quality-summary" v-if="tab===0"><b>{{node}} · {{stamp(report.Started)}}</b><div><span v-for="(n,i) in [report.Results.filter(eligible).length,report.Paths?.filter(x=>x.Status==='reached').length||0,report.Stats?.Unconfirmed||0]" :key="i">{{[t('延迟通过','Passed'),t('回程到达','Reached'),t('待确认','Unconfirmed')][i]}}<strong>{{n}}</strong></span></div></div>  <div class="row"><label>{{t('历史报告','History')}} <select v-model="selected"><option value="">{{t('最新','Latest')}}</option><option v-for="r in runs" :key="r.ID" :value="r.ID">{{stamp(r.Started)}} · {{name(r.State)}}</option></select></label><button @click="exportReport">{{t('导出脱敏 JSON','Export redacted JSON')}}</button></div>
-  <div v-if="preview"><textarea readonly :value="preview" :aria-label="t('脱敏预览','Redacted preview')"></textarea><button @click="downloadReport">{{t('下载预览内容','Download preview')}}</button><button @click="preview=''">{{t('关闭预览','Close preview')}}</button></div>
+  <div v-if="preview"><textarea readonly :value="preview" :aria-label="t('脱敏预览','Redacted preview')"></textarea><button @click="downloadReport">{{t('下载预览内容','Download preview')}}</button><button v-for="f in formats" :key="f" @click="share(f)">{{f}}</button><button @click="preview=''">{{t('关闭预览','Close preview')}}</button></div>
   <label v-if="!demo && nodes.some(x=>x!==node)">{{t('对比节点','Compare node')}} <select v-model="peer"><option value="">{{t('本机历史','This node history')}}</option><option v-for="x in nodes.filter(x=>x!==node)" :key="x">{{x}}</option></select></label>
   <label v-if="(peer?peerRuns:runs).some(x=>x.ID!==report?.ID)">{{ t('对比报告','Compare report') }} <select v-model="previous"><option value="">{{t('不对比','None')}}</option><option v-for="r in (peer?peerRuns:runs).filter(x=>x.ID!==report?.ID)" :key="r.ID" :value="r.ID">{{stamp(r.Started)}}</option></select></label>
   <p v-if="comparing && !comparable">{{t('目标、协议、地址族或发起时间不一致；仅显示并列结果，不排名。','Targets, protocol, family, or start time do not match. Shown side by side without ranking.')}}</p>
@@ -229,9 +260,9 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
    </details></template>
 <template v-if="tab===3||tab===4">   <h3>{{tab===3?t('国内测速与国际互联','Domestic and global transfers'):t('出口与网络信息','Network metadata')}}</h3>
    <p v-if="!externalRows.length">{{t('本次无结果，请检查项目选择及节点配置','No results. Check selection and endpoint configuration.')}}</p>
-   <p v-for="(x,i) in externalRows" :key="i">{{x.Kind}} · {{x.ID}} · {{x.Region}} · {{x.Protocol}} · {{x.MeasuredAt?stamp(x.MeasuredAt):""}} · {{name(x.Status)}} <span v-if="x.Mapping">{{x.Mapping}}</span> <span v-if="x.BGP">AS{{x.BGP.Origin}} · {{x.BGP.Prefix}}</span><span v-if="x.Speed">↓ {{rate(x.Speed.DownloadBytes,x.Speed.DownloadMS)}} Mbps · ↑ {{rate(x.Speed.UploadBytes,x.Speed.UploadMS)}} Mbps · ↓ {{x.Speed.DownloadBytes}} B / {{x.Speed.DownloadMS.toFixed(0)}} ms · ↑ {{x.Speed.UploadBytes}} B / {{x.Speed.UploadMS.toFixed(0)}} ms</span></p></template>
+   <p v-for="(x,i) in externalRows" :key="i">{{x.Kind}} · {{x.ID}} · {{x.Region}} · {{x.Protocol}} · {{x.MeasuredAt?stamp(x.MeasuredAt):""}} · {{name(x.Status)}} <span v-if="x.Mapping">{{x.Mapping}}</span> <span v-if="x.BGP">AS{{x.BGP.Origin}} · {{x.BGP.Prefix}} {{x.Holder}} <template v-if="x.Neighbours">{{t('可见相邻 AS','Visible AS neighbours')}} {{x.Neighbours}}</template></span><span v-if="x.Speed&&x.Status==='success'">↓ {{rate(x.Speed.DownloadBytes,x.Speed.DownloadMS)}} Mbps · ↑ {{rate(x.Speed.UploadBytes,x.Speed.UploadMS)}} Mbps · ↓ {{x.Speed.DownloadBytes}} B / {{x.Speed.DownloadMS.toFixed(0)}} ms · ↑ {{x.Speed.UploadBytes}} B / {{x.Speed.UploadMS.toFixed(0)}} ms</span></p></template>
 <template v-if="tab===4">   <h3>{{t('本机网络配置','Local network settings')}}</h3>
-   <dl><dt>{{t('拥塞算法','Congestion control')}}</dt><dd>{{report.Network.Congestion||t('未知','Unknown')}}</dd><dt>{{t('默认队列（非网卡实测）','Default queue (not measured NIC queue)')}}</dt><dd>{{report.Network.DefaultQueue||t('未知','Unknown')}}</dd><dt>{{t('TCP 收 / 发缓冲区','TCP receive / send buffers')}}</dt><dd>{{report.Network.TCPReceive||'—'}} / {{report.Network.TCPSend||'—'}}</dd></dl></template>
+   <dl><template v-if="report.Network.MTU"><dt>{{t('活动网卡最小 MTU','Minimum active interface MTU')}}</dt><dd>{{report.Network.MTU}}</dd></template><dt>{{t('拥塞算法','Congestion control')}}</dt><dd>{{report.Network.Congestion||t('未知','Unknown')}}</dd><dt>{{t('默认队列（非网卡实测）','Default queue (not measured NIC queue)')}}</dt><dd>{{report.Network.DefaultQueue||t('未知','Unknown')}}</dd><dt>{{t('TCP 收 / 发缓冲区','TCP receive / send buffers')}}</dt><dd>{{report.Network.TCPReceive||'—'}} / {{report.Network.TCPSend||'—'}}</dd></dl></template>
   </aside>
   </div>
   <p v-if="!demo && report.State!=='running'"><button v-if="!catalog?.Remote && (report.Results.some(x=>!eligible(x)) || !!report.SelectedIDs?.some(id=>!report.Results.some(x=>x.ID===id)))" :disabled="waiting || !!running" @click="submit('retry')">{{t('只重测失败项','Retry failed items')}}</button><button v-if="!matches(deleteKey)" @click="deleteKey={node,id:report.ID}">{{t('删除报告','Delete report')}}</button><button v-else :disabled="waiting" @click="submit('delete')">{{t('确认删除','Confirm deletion')}}</button></p>
