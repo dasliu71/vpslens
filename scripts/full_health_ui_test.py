@@ -91,7 +91,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 page.set_viewport_size({"width":width,"height":844})
                 assert actions.locator("button").count() == 3
                 assert actions.evaluate("""el => {
-                    const buttons = [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect());
+                    const controls = [...el.querySelectorAll('button')];
+                    const buttons = controls.map(b => b.getBoundingClientRect());
+                    const first = getComputedStyle(controls[0]);
+                    if (!controls.every(b => {const css = getComputedStyle(b); return b.classList.contains('dashboard-card-action') &&
+                      css.color === first.color && css.backgroundColor === first.backgroundColor && css.borderColor === first.borderColor;
+                    })) return false;
                     return buttons.every((a,i) => a.height >= 44 && a.width >= 44 && a.top === buttons[0].top && buttons.slice(i+1).every(
                       b => a.right + 9 <= b.left));
                 }"""), width

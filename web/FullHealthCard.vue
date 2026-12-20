@@ -169,6 +169,7 @@ const stages=computed(()=>[
   t('基础信息','Network information'),t('重点延迟','Regional latency'),t('三网回程','Return routes')
 ])
 const active=computed(()=>state.value?.Run?.State==='running')
+const threeActions=computed(()=>!!state.value?.Run && !!state.value.Ready && !active.value)
 function displayState(value?:string){
   switch(value){
     case 'complete':return t('已完成','Completed')
@@ -244,10 +245,10 @@ onUnmounted(()=>{
       <p v-if="!state?.Run">{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
       <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('尚未配置有效的本机探测目标，历史报告仍可查看。','No valid local diagnostic targets. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
     </template>
-    <div v-if="state?.Run || state?.Ready" class="health-full-actions" :class="{'health-full-three':state?.Run && state?.Ready && !active}">
-      <button v-if="state?.Run && !active" class="health-full-control health-full-primary" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" aria-controls="health-full-report" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('最新报告','Latest report') }}</button>
-      <button v-if="state?.Ready && !active" :disabled="pending" class="health-full-control" :class="state?.Run ? 'health-full-outline' : 'health-full-primary'" @click="confirm?.showModal()">{{ state?.Run ? t('开始体检','New check') : t('开始完整体检','Start full check') }}</button>
-      <button v-if="state?.Run" class="health-full-control" :aria-expanded="showHistory" aria-controls="health-full-history" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
+    <div v-if="state?.Run || state?.Ready" class="health-full-actions" :class="{'health-full-three':threeActions}">
+      <button v-if="state?.Run && !active" :class="threeActions ? 'dashboard-card-action' : 'health-full-control health-full-primary'" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" aria-controls="health-full-report" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('最新报告','Latest report') }}</button>
+      <button v-if="state?.Ready && !active" :disabled="pending" :class="threeActions ? 'dashboard-card-action' : 'health-full-control health-full-primary'" @click="confirm?.showModal()">{{ state?.Run ? t('开始体检','New check') : t('开始完整体检','Start full check') }}</button>
+      <button v-if="state?.Run" :class="threeActions ? 'dashboard-card-action' : 'health-full-control'" :aria-expanded="showHistory" aria-controls="health-full-history" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
     </div>
     <div v-if="showHistory" id="health-full-history" class="health-full-history">
       <h3>{{ t('体检历史','Check history') }}</h3>
@@ -361,7 +362,7 @@ onUnmounted(()=>{
 .health-full-actions, .health-full-pair { display:grid; gap:10px; align-items:stretch }
 .health-full-actions { grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr)) }
 .health-full-actions.health-full-three { grid-template-columns:repeat(3,minmax(0,1fr)) }
-.health-full-three .health-full-control { min-block-size:44px; padding-inline:5px }
+.health-full-three .dashboard-card-action { padding-inline:5px; white-space:normal }
 .health-full-actions, .health-full-export, .health-full-dialog-actions { margin-top:12px }
 .health-full-pair { grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr)) }
 .health-full-control, .health-full-report summary {
@@ -373,7 +374,7 @@ onUnmounted(()=>{
 .health-full-control:active, .health-full-report summary:active { background:var(--track) }
 .health-full-primary { min-block-size:50px; background:#1457c9; color:#fff; border-color:#1457c9 }
 .health-full-primary:active { background:#1649a3 }
-.health-full-outline, .health-full-control[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+.health-full-control[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
 .health-full-danger { color:light-dark(#a12732,#ffadb3); background:light-dark(#fff2f2,#442631); border-color:currentColor }
 .health-full-stop { border-top:1px solid var(--line); margin-top:12px; padding-top:12px }
 .health-full-stop button, .health-full-history-row { width:100% }
