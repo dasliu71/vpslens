@@ -24,6 +24,10 @@
 
 在[对比页](https://dasliu71.github.io/vpslens/#compare)取消勾选「晚高峰」，看 Aurora 和 Birch 互换位置。晚高峰按北京时间 20:00–23:00 统计。排名要求目标一致、覆盖率至少 80%、有效样本至少 30 个。P95 来自成功的原始分钟样本，失败率单列。
 
+## 手动网络体检
+
+从三网卡下方进入，按需运行体检、查看 31 × 3 可选目录矩阵和独立历史。[配置及限制](docs/network-health.md)。默认不配置全国目标或启用外部服务。
+
 ## 从一次卡顿查到续费决定
 
 <a href="https://dasliu71.github.io/vpslens/#routes"><img src="docs/zh-routes.png" width="32%" alt="回程补测"></a> <a href="https://dasliu71.github.io/vpslens/#traffic"><img src="docs/zh-traffic.png" width="32%" alt="流量预警"></a> <a href="https://dasliu71.github.io/vpslens/#speed"><img src="docs/zh-speed.png" width="32%" alt="同批测速"></a>

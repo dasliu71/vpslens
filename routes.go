@@ -79,7 +79,13 @@ type Hop struct {
 }
 type Trace struct {
 	// Only the selected method owns Hops. Never splice two routes.
-	Alternate string `json:",omitempty"`
+	Alternate        string               `json:",omitempty"`
+	Details          *RouteEvidence       `json:",omitempty"`
+	EvidenceSnapshot int                  `json:",omitempty"`
+	Reinterpretation *RouteInterpretation `json:",omitempty"`
+	LegacyEvidence   *RouteProvenance     `json:",omitempty"`
+	Attempts         []RouteAttempt       `json:",omitempty"`
+	RouteKey         string               `json:"_routeKey,omitempty"`
 
 	TCPAt int64    `json:",omitempty"`
 	TCPMS *float64 `json:",omitempty"`
@@ -456,9 +462,10 @@ func traceMethod(ctx context.Context, label string, ip netip.Addr, ping bool) (t
 }
 
 type routeWorker struct {
-	request chan struct{}
-	out     chan Trace
-	running atomic.Bool
+	request    chan struct{}
+	out        chan Trace
+	running    atomic.Bool
+	diagnostic sync.RWMutex
 }
 
 func newWorker() *routeWorker {
@@ -471,10 +478,36 @@ func (t Trace) method() string {
 	return "UDP"
 }
 
+type RouteAttempt struct {
+	Method  string
+	Reached bool
+	Visible int
+	At      int64
+	Status  string
+}
+
+func routeAttempt(method string, t Trace) RouteAttempt {
+	out := RouteAttempt{Method: method, Reached: t.Reached, At: t.At, Status: "unconfirmed"}
+	for _, h := range t.Hops {
+		if _, e := netip.ParseAddr(h.Address); e == nil {
+			out.Visible++
+		}
+	}
+	if t.Reached {
+		out.Status = "reached"
+	} else if t.Error != "" {
+		out.Status = "unavailable"
+	}
+	return out
+}
+
 func chooseRoute(udp, alt Trace) Trace {
 	if udp.Reached {
 		return udp
 	}
+	attempts := []RouteAttempt{routeAttempt("UDP", udp), routeAttempt("ICMP", alt)}
+	udp.Attempts = attempts
+	alt.Attempts = attempts
 	switch {
 	case alt.Reached:
 		alt.At = udp.At
@@ -491,6 +524,7 @@ func chooseRoute(udp, alt Trace) Trace {
 func diagnose(ctx context.Context, label string, dst netip.Addr) Trace {
 	primary := trace(ctx, label, dst)
 	if primary.Reached || ctx.Err() != nil {
+		primary.Attempts = []RouteAttempt{routeAttempt("UDP", primary)}
 		return primary
 	}
 	return chooseRoute(primary, traceMethod(ctx, label, dst, true))
@@ -551,6 +585,11 @@ func (w *routeWorker) loop(ctx context.Context, c Config) {
 }
 func (w *routeWorker) batch(ctx context.Context, c Config) {
 	defer w.running.Store(false)
+	w.diagnostic.Lock()
+	defer w.diagnostic.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	var wg sync.WaitGroup
 	limit := make(chan struct{}, 3)
 	for k, dest := range c.Returns {
@@ -588,6 +627,15 @@ func (t Trace) valid(now int64) bool {
 		}
 	default:
 		return false
+	}
+	if len(t.Attempts) > 2 {
+		return false
+	}
+	for i, a := range t.Attempts {
+		if (i == 0 && a.Method != "UDP") || (i == 1 && a.Method != "ICMP") || a.Visible < 0 || a.Visible > 32 || a.At < t.At-5 || a.At > now+10 ||
+			(a.Status != "reached" && a.Status != "unconfirmed" && a.Status != "unavailable") || a.Reached != (a.Status == "reached") {
+			return false
+		}
 	}
 	if !label.MatchString(t.Label) || t.At > now+10 || t.At < now-600 || len(t.Hops) > 32 || len(t.Error) > 128 || (t.Family != "IPv4" && t.Family != "IPv6") {
 		return false
@@ -649,7 +697,19 @@ func (s *server) saveTrace(id string, t Trace) error {
 		t.identify()
 	} else {
 		t.identifyReported()
+		// Legacy agents omit the prefix length. Their reports never establish
+		// exact hop addresses; convert before using local handoff data.
+		t.mask()
 	}
+	t.RouteKey = ""
+	if id == s.cfg.Name && s.cfg.Returns[t.Label] != "" && s.admin != "" {
+		t.RouteKey = routeFingerprint(s.admin, s.cfg.Returns[t.Label])
+	}
+	ev := routeEvidence(t, s.cfg.EntranceRecords)
+	t.Details = &ev
+	t.EvidenceSnapshot = routeEvidenceSnapshot
+	t.Reinterpretation = nil
+	t.LegacyEvidence = nil
 	t.mask()
 	body, e := json.Marshal(t)
 	if e != nil {
@@ -746,8 +806,8 @@ func (s *server) routeAPI(w http.ResponseWriter, r *http.Request) {
 		if rows.Scan(&data) != nil || json.Unmarshal(data, &t) != nil {
 			continue
 		}
-		t.mask()
-		t.summarize()
+		t.RouteKey = ""
+		t.interpretStoredRoute(s.cfg.EntranceRecords, time.Now().Unix())
 		if history != "" {
 			t.Hops = nil
 		}

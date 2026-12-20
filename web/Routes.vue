@@ -13,6 +13,7 @@ const recent = computed(() =>
   ),
 )
 function shortPath(r: Route) {
+  if(r.Details?.International && r.Details.Access) return (r.Details.International==='CN2 clues'?t('CN2 特征','CN2 clues'):r.Details.International)+' → '+r.Details.Access
   if (r.Segment) {
     const tail = r.Tail?.split(' ')[0]
     const same =
@@ -221,6 +222,13 @@ onUnmounted(() => {
         {{ t('同一 IP 的 TCP 探测成功', 'TCP succeeded at the same IP') }} · {{ stamp(r.TCPAt) }} ·
         {{ val(r.TCPMS) }} ms
       </p>
+      <dl v-if="r.Details">
+        <dt>{{t('海外上游','Overseas network')}}</dt><dd>{{r.Details.Foreign||t('未知','Unknown')}}</dd>
+        <dt>{{t('国际骨干','International backbone')}}</dt><dd>{{r.Details.International==='CN2 clues'?t('CN2 特征（跨境未证实）','CN2 clues (crossing not verified)'):(r.Details.International||t('未知','Unknown'))}}</dd>
+        <dt>{{t('大陆入口','Mainland handoff')}}</dt><dd>{{r.Details.Entrance||t('未知','Unknown')}} <small v-if="r.Details.Source">{{r.Details.Source}} · {{r.Details.Revision}}</small></dd>
+        <dt>{{t('国内接入','Domestic access')}}</dt><dd>{{r.Details.Access||t('未知','Unknown')}}</dd>
+      </dl>
+      <p v-for="a in r.Attempts" :key="a.Method">{{a.Method}} · {{a.Reached?t('已到达','Reached'):a.Status==='unavailable'?t('不可用','Unavailable'):t('终点未确认','Endpoint unconfirmed')}} · {{a.Visible}} {{t('可见跳','visible hops')}}</p>
       <p>{{ t('中间网络', 'Transit') }}　{{ eventText(r.Path) }}</p>
       <p v-if="r.Segment">
         {{ t('可见线路段', 'Visible segments') }}　{{ eventText(r.Segment) }}
@@ -236,6 +244,8 @@ onUnmounted(() => {
           )
         }}
       </p>
+      <p v-if="r.LegacyEvidence">{{t('旧记录来源（入口精度未核实）','Legacy source (handoff precision not verified)')}} · {{r.LegacyEvidence.Source}} {{r.LegacyEvidence.Revision}}</p>
+      <p v-if="r.Reinterpretation">{{t('按当前目录重算，不是原观测','Reinterpreted with the current catalog, not the original observation')}} · {{stamp(r.Reinterpretation.InterpretedAt)}}<br>{{t('大陆入口','Mainland handoff')}} {{r.Reinterpretation.Details.Entrance||t('未知','Unknown')}} · {{r.Reinterpretation.Details.Source}} {{r.Reinterpretation.Details.Revision}} <span v-if="r.Reinterpretation.Details.Conflict">{{t('证据冲突','Conflicting evidence')}}</span></p>
       <p v-if="r.Tail">{{ t('后段可见网络', 'Downstream network') }} · {{ eventText(r.Tail) }}</p>
       <p v-if="r.CN2Prefixes">
         {{ t('不同的 59.43 子网', 'Distinct 59.43 subnets') }} · {{ r.CN2Prefixes }} × /24 ·

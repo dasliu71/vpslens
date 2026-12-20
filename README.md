@@ -37,6 +37,10 @@ For evening use, try Birch first. Switch to 30 days and Cedar stays visible but 
 | Will my allowance last? | [Try three budget levels](https://dasliu71.github.io/vpslens/#traffic). Set reset day and billing direction. Calibrate the hub with a provider reading. Forecasts require a day of data and 98% coverage. Confirm billing with your provider. |
 | Which feels faster from my phone? | [Compare one batch](https://dasliu71.github.io/vpslens/#speed) by response, jitter, download and upload. Standard tests use about 5 MiB per node. Retry failed uploads separately. Browser HTTP results include any proxy or CDN on the path. |
 
+## Manual network health
+
+The network health entry below the probe table opens on-demand local checks, a 31 × 3 optional catalog matrix, and independent report history. [Configuration and limits](docs/network-health.md). No national endpoints or external services are enabled by default.
+
 ## Hosting and privacy
 
 - Mobile layout with [dark mode](docs/en-dark.png). One Go binary embeds Vue and SQLite. No Docker required. Add agents only for additional hosts.

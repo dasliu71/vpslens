@@ -4,6 +4,7 @@ import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import Spark from './Spark.vue'
 import { demo, api, stamp, val, pathNames, type Device, type Speed } from './client'
 import Routes from './Routes.vue'
+import Health from './Health.vue'
 import SpeedPanel from './SpeedPanel.vue'
 import Compare from './Compare.vue'
 import Guide from './DemoHome.vue'
@@ -24,6 +25,7 @@ const active = computed(() =>
 )
 function lock() {
   locked.value = true
+  if (!demo) sessionStorage.removeItem('vpslens.healthNode')
   dialog.value?.close()
   nodes.value = []
   name.value = ''
@@ -57,10 +59,12 @@ async function logout() {
 }
 async function refreshExtra() {
   if (locked.value || document.hidden || !name.value) return
-  const [a, b] = await Promise.allSettled([api<Incident[]>('/api/events'), api<Speed[]>('/api/speeds')])
+  const id=name.value
+ const [a,b,h]=await Promise.allSettled([api<Incident[]>('/api/events'),api<Speed[]>('/api/speeds'),demo?Promise.resolve(undefined):api<NonNullable<typeof healthSummary.value>>('/api/health?summary=1&node='+encodeURIComponent(id))])
   if (!locked.value) {
     if (a.status === 'fulfilled') events.value = a.value
     if (b.status === 'fulfilled') speeds.value = b.value
+    if(id===name.value) healthSummary.value=h.status==='fulfilled'?h.value:undefined
   }
 }
 function choose(id: string) {
@@ -70,10 +74,14 @@ function choose(id: string) {
   page.value = 'single'
   window.scrollTo(0, 0)
 }
+const healthScroll = ref(0)
+const healthSummary=ref<{State:string;Started:number;Ended:number;Configured:number;Done:number;Failed:number}>()
+function openHealth() { healthScroll.value=window.scrollY; goto('health') }
+function backHealth() { goto('single'); requestAnimationFrame(()=>window.scrollTo(0,healthScroll.value)) }
 const level = ref(0)
 function scene() {
   const hash = location.hash.slice(1)
-  page.value = ['single', 'fleet', 'compare', 'speed', 'routes', 'traffic'].includes(hash)
+  page.value = ['single', 'fleet', 'compare', 'speed', 'routes', 'traffic', 'health'].includes(hash)
     ? hash
     : 'guide'
   level.value = 0
@@ -149,6 +157,12 @@ const nodes = ref<NodeInfo[]>([]),
   name = ref(''),
   key = ref(''),
   range = ref('24h')
+watch([page,name],()=>{
+ if(demo)return
+ if(page.value==='health'&&name.value)sessionStorage.setItem('vpslens.healthNode',name.value)
+ else sessionStorage.removeItem('vpslens.healthNode')
+})
+watch(name,()=>{healthSummary.value=undefined;void refreshExtra()})
 const current = computed(() => nodes.value.find((n) => n.Name === name.value))
 const hist = ref<HistoryData>(),
   disconnected = ref(false),
@@ -192,9 +206,11 @@ async function live() {
     nodes.value = await json<NodeInfo[]>('/api/live')
     disconnected.value = false
     if (!current.value) {
-      name.value = nodes.value[0]?.Name ?? ''
+      const resume=demo ? null : sessionStorage.getItem('vpslens.healthNode')
+      const restored=nodes.value.find(x=>x.Name===resume)
+      name.value = restored?.Name ?? nodes.value[0]?.Name ?? ''
       if (demo) scene()
-      else page.value = nodes.value.length > 1 ? 'fleet' : 'single'
+      else page.value = restored ? 'health' : nodes.value.length > 1 ? 'fleet' : 'single'
       void refreshExtra()
     }
   } catch {
@@ -556,6 +572,7 @@ const detail = computed(() => hist.value?.Probe)
       >‹ {{ t('演示首页', 'All demos') }}</a
     >
     <DemoHome v-if="demo && page === 'guide'" />
+    <Health v-else-if="page === 'health'" :node="name" :nodes="nodes.map(n=>n.Name)" @back="backHealth" />
     <Routes
       v-else-if="demo && page === 'routes'"
       :name="name"
@@ -764,6 +781,7 @@ const detail = computed(() => hist.value?.Probe)
             tr('橙色标记表示该时段有探测失败')
           }}</small>
         </section>
+        <section class="card"><button class="link" @click="openHealth">{{ t('网络体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button><small v-if="healthSummary?.State" role="status">{{ healthSummary.State==='running'?t('正在检测','Running')+' '+healthSummary.Done+'/'+healthSummary.Configured:stamp(healthSummary.Ended||healthSummary.Started)+' · '+t('未成功','Not passed')+' '+healthSummary.Failed }}</small></section>
         <Routes
           v-if="name"
           :name="name"

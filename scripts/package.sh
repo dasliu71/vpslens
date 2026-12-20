@@ -14,7 +14,8 @@ staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 mkdir -p out
 install -m 0755 "$exe" "$staging/vpslens"
-cp -r config.example.json README.md README.zh-CN.md LICENSE NOTICE licenses SECURITY.md verify_local.py "$staging/"
 mkdir -p "$staging/docs"
+cp docs/network-health.md docs/health-catalog.example.json "$staging/docs/"
+cp -r config.example.json README.md README.zh-CN.md LICENSE NOTICE licenses SECURITY.md verify_local.py "$staging/"
 cp docs/{guide,privacy,guide.zh-CN}.md "$staging/docs/"
 tar --owner=0 --group=0 --numeric-owner --mtime=@0 --sort=name -czf "out/vpslens-${version}-linux-${arch}.tar.gz" -C "$staging" .

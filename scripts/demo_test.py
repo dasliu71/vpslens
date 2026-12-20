@@ -82,3 +82,8 @@ with sync_playwright() as pw:
         page.close()
         print('PASS offline, no remote requests, history and themes ·',lang)
     browser.close()
+
+# Exercise the new isolated health view without changing the six existing scenes.
+if __name__ == "__main__":
+    import runpy
+    runpy.run_path("scripts/health_demo_test.py")

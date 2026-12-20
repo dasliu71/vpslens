@@ -47,7 +47,12 @@ export type Speed = {
   Errors: number
   Attempts: number
 }
+export type RouteEvidence = {Foreign:string;International:string;Entrance:string;Access:string;Source:string;Revision:string;MeasuredAt:number;Conflict:boolean}
 export type Route = {
+  Details?: RouteEvidence
+  LegacyEvidence?: {Source:string; Revision:string}
+  Reinterpretation?: {InterpretedAt:number; Details:RouteEvidence}
+ Attempts?: { Method:string; Reached:boolean; At:number; Visible:number; Status:string }[]
   Alternate?: 'icmp-reached' | 'icmp-unavailable' | 'icmp-unconfirmed'
   TCPAt?: number
   TCPMS?: number
@@ -115,7 +120,9 @@ export async function api<T>(path: string, payload?: unknown): Promise<T> {
     if (r.status === 401) window.dispatchEvent(new Event('locked'))
     if (!r.ok)
       throw Error(
-        r.status === 409 && path.startsWith('/api/routes?')
+        r.status === 409 && path.startsWith('/api/health?') && (payload as {RetryOf?:string}|undefined)?.RetryOf
+          ? (language === 'en' ? 'Catalog or targets changed; confirm before starting a new check' : '目录或目标已经变更，请先确认后重新发起')
+          : r.status === 409 && path.startsWith('/api/routes?')
           ? tr('已有回程检测正在进行，结果将自动更新')
           : r.status === 429
             ? tr('请求过于频繁，请稍后重试')

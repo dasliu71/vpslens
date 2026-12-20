@@ -205,10 +205,15 @@ func (s *server) gate(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "private, no-store, no-transform")
 		path := r.URL.Path
 		if path == "/measure" || path == "/api/measure" {
+			if !s.ctx.diagnostic.TryRLock() {
+				w.WriteHeader(409)
+				return
+			}
+			defer s.ctx.diagnostic.RUnlock()
 			s.meter.serve(w, r, s.admin, s.cfg)
 			return
 		}
-		if path != "/api/report" {
+		if path != "/api/report" && path != "/api/health-agent" {
 			if origin := r.Header.Get("Origin"); origin != "" && r.Method != "GET" && r.Method != "HEAD" {
 				allowed := s.cfg.PanelOrigin
 				if allowed == "" {

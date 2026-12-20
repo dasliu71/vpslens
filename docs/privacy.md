@@ -23,3 +23,9 @@ Minutes persist for 90 days, hours for two years and daily aggregates indefinite
 面板登录后能看到所有已接入节点的系统信息、标签、指标、套餐和历史。Agent 通过 HTTPS 向指定主机发送数据，主机可见其连接地址及用于比较目标的摘要。手动校准的读数与本地基线保存在 SQLite，登录后可查看当前账期适用的记录，旧值会保留至覆盖或清除。手动测速会传输数据并保存结果和失败阶段。反向代理、日志和备份也可能保留信息。请用中性名称，妥善管理磁盘和备份。应用自身没有提供磁盘加密。
 
 分钟样本保留 90 天，小时聚合保留两年，日聚合长期保存，回程、测速和已结束事件保留 90 天。退出会话立即撤销，停用服务会保留已有数据。发布问题时仅使用合成示例。
+
+## Manual network health / 手动网络体检
+
+Health checks run only on demand. Approved targets and enabled external services can see the VPS source address. External lookups and bandwidth are off by default. Local health tables keep at most 30 recent reports per node and hold results apart from historical monitoring. Export removes aliases, addresses and hop details; review the export before sharing.
+
+体检仅手动发起。获准目标和手动启用的外部服务可看到 VPS 出口地址。默认不查询外部服务或测带宽。体检报告与日常采样独立，导出时移除目标别名、地址和跳点。
