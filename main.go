@@ -29,18 +29,22 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-const version = "6.2.0"
+const version = "6.3.0"
 
 type Config struct {
+	EnableHealthAgent bool
 	Options
-	worker    *routeWorker
-	Plans     map[string]Plan
-	Name      string
-	Interface string
-	Targets   map[string]string
-	Agents    map[string]string
-	Endpoint  string
-	Token     string
+	worker          *routeWorker
+	Plans           map[string]Plan
+	Name            string
+	Interface       string
+	Targets         map[string]string
+	HealthCatalog   *HealthCatalog
+	EntranceRecords []EntranceRecord
+	HealthServices  *HealthServices
+	Agents          map[string]string
+	Endpoint        string
+	Token           string
 }
 
 var label = regexp.MustCompile(`^[\p{L}\p{N}_. -]{1,40}$`)
@@ -50,6 +54,26 @@ func validKey(k string) bool {
 	return ok && (typ == "tcp" || typ == "icmp") && label.MatchString(name)
 }
 func (c Config) validate() error {
+	if c.HealthServices != nil {
+		if e := c.HealthServices.validate(); e != nil {
+			return e
+		}
+	}
+	if len(c.EntranceRecords) > 512 {
+		return errors.New("too many entrance records")
+	}
+	for _, v := range c.EntranceRecords {
+		if !v.Prefix.IsValid() || !v.Prefix.Addr().IsGlobalUnicast() || v.Prefix != v.Prefix.Masked() ||
+			v.Prefix.Bits() < 24 || v.Prefix.Addr().Is6() && v.Prefix.Bits() < 48 ||
+			routeNetwork(v.Network) == "" || !label.MatchString(v.Location) || !label.MatchString(v.Source) || !label.MatchString(v.Revision) {
+			return errors.New("invalid entrance evidence record")
+		}
+	}
+	if c.HealthCatalog != nil {
+		if e := c.HealthCatalog.validate(); e != nil {
+			return e
+		}
+	}
 	if e := c.optionsCheck(); e != nil {
 		return e
 	}
@@ -107,6 +131,8 @@ type Node struct {
 	Price, Region            string
 }
 type server struct {
+	agentHealth           agentHealthControl
+	health                healthControl
 	usageCache            Usage
 	usageEnd, usageCommit int64
 	control
@@ -306,6 +332,7 @@ func (s *server) report(w http.ResponseWriter, r *http.Request) {
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/report", s.report)
+	mux.HandleFunc("POST /api/health-agent", s.healthAgentAPI)
 	mux.HandleFunc("POST /api/login", s.account)
 	mux.HandleFunc("POST /api/logout", s.account)
 	mux.HandleFunc("POST /api/ticket", s.sessionTicket)
@@ -316,6 +343,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/routes", s.routeAPI)
 	mux.HandleFunc("POST /api/routes", s.routeAPI)
 	mux.HandleFunc("GET /api/overview", s.home)
+	mux.HandleFunc("GET /api/health", s.healthAPI)
+	mux.HandleFunc("POST /api/health", s.healthAPI)
 	mux.HandleFunc("POST /api/calibrate", s.calibrate)
 	mux.HandleFunc("GET /api/live", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, publicNodes(s.list(time.Now().Unix()))) })
 	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
@@ -373,13 +402,18 @@ func run(ctx context.Context, c Config, path string, port int) error {
 		return e
 	}
 	if c.Endpoint != "" {
+		c.worker = newWorker()
 		stop, e := agentMeter(ctx, c)
 		if e != nil {
 			return e
 		}
 		defer stop()
-		c.worker = newWorker()
+		agentCtx, cancel := context.WithCancel(ctx)
+		agentDone := make(chan struct{})
+		go func() { defer close(agentDone); agentHealthLoop(agentCtx, c, c.worker) }()
 		collect(ctx, c, sender(ctx, c, nil))
+		cancel()
+		<-agentDone
 		return nil
 	}
 	if port < 1024 || port > 65535 {
@@ -405,8 +439,19 @@ func run(ctx context.Context, c Config, path string, port int) error {
 	log.Print("Local access key file: ", path+".key")
 	h := http.Server{Handler: s.handler(), ReadTimeout: 25 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 35 * time.Second, MaxHeaderBytes: 8192}
 	ctx, cancel := context.WithCancel(ctx)
+	for id := range c.Agents {
+		if e := interruptHealth(db, id); e != nil {
+			cancel()
+			return e
+		}
+	}
+	if e := interruptHealth(db, c.Name); e != nil {
+		cancel()
+		return e
+	}
+	s.health.ctx = ctx
 	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait() }()
+	defer func() { cancel(); wg.Wait(); s.health.wait.Wait() }()
 	wg.Add(3)
 	go func() { defer wg.Done(); s.watch(ctx) }()
 	go func() { defer wg.Done(); collect(ctx, c, func(r Report) error { return s.accept(c.Name, r) }) }()

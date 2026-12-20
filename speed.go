@@ -119,7 +119,16 @@ func agentMeter(ctx context.Context, c Config) (func(), error) {
 	}
 	m := &meter{}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/measure", func(w http.ResponseWriter, r *http.Request) { m.serve(w, r, c.Token, c) })
+	mux.HandleFunc("/measure", func(w http.ResponseWriter, r *http.Request) {
+		if c.worker != nil {
+			if !c.worker.diagnostic.TryRLock() {
+				w.WriteHeader(409)
+				return
+			}
+			defer c.worker.diagnostic.RUnlock()
+		}
+		m.serve(w, r, c.Token, c)
+	})
 	h := http.Server{Handler: mux, ReadTimeout: 25 * time.Second, WriteTimeout: 50 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4096}
 	go h.Serve(ln)
 	return func() { h.Close() }, nil

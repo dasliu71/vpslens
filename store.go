@@ -33,6 +33,10 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, e
 	}
+	if e := healthSchema(db); e != nil {
+		db.Close()
+		return nil, e
+	}
 	return db, nil
 }
 

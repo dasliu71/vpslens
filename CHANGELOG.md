@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.3.0 · Pending review / 待复核
+
+- Manual VPS-origin health reports are separate from monitoring history. The nationwide matrix displays unavailable slots rather than assuming coverage.
+- Optional operator-approved external adapters use fixed addresses, bounded transfer budgets and no default endpoints.
+- Route evidence shows independent protocol attempts and does not assert a commercial route tier.
+
+手动体检、全国目录、回程证据、可选外部服务及独立报告历史。未配置端点不发包，模拟演示不代表实测。
+
 ## 6.2.0 · On-demand return routes
 
 - Run a baseline for newly configured targets on the hub, then check daily at 21:00 UTC+8. Start another check whenever idle. The minute probe schedule and five-second host updates are unchanged.

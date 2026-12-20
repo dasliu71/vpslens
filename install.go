@@ -25,7 +25,11 @@ var initial = []byte(`{
   "PanelOrigin": "",
   "HourlyMiB": 128,
   "AlertPercent": 90,
-  "Agents": {}
+  "Agents": {},
+  "HealthCatalog": {
+    "Version": "empty-1",
+    "Targets": []
+  }
 }
 `)
 

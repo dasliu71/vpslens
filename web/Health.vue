@@ -1,0 +1,164 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { api, demo, stamp } from './client'
+import { language } from './language'
+const props = defineProps<{ node: string; nodes: string[] }>()
+const emit = defineEmits<{ back: [] }>()
+type Sample = { MS: number | null; Failure: string }
+type Result = { ID: string; Province: string; Carrier: string; Protocol: string; Family: string; Attempts: Sample[]; Median: number | null; Status: string }
+type Network = { Congestion: string; DefaultQueue: string; TCPReceive: string; TCPSend: string }
+type Path = { ID: string; Mode:string; Status:string; Tier:string; Trace?: { Reached:boolean; Visible:number; Alternate:string; Segment:string; Tail:string; Attempts?: {Method:string; Status:string; Visible:number}[]; Details?: {International:string; Entrance:string; Access:string; Source:string; Conflict:boolean} } }
+type ExternalResult={Kind:string;ID:string;Region:string;Status:string;Family?:string;Mapping?:string;BGP?:{Prefix:string;Origin:number};Speed?:{DownloadBytes:number;UploadBytes:number;DownloadMS:number;UploadMS:number}}
+type Run = { Batch?:string; TargetSet?:string; Paths?:Path[]; External?:ExternalResult[]; ID: string; Mode: string; Family: string; Protocol: string; State: string; Configured: number; CatalogVersion?: string; Started: number; Ended: number; Results: Result[]; Network: Network }
+type Target = { ID: string; Alias: string; Province: string; Carrier: string; Protocol: string; Family: string }
+type Catalog = { Remote?:boolean; Ready?:boolean; Queries?:boolean; Bandwidth?:{ID:string;Region:string}[]; Regions: string[]; Carriers: string[]; Targets: Target[] | null }
+const t = (zh: string, en: string) => language === 'en' ? en : zh
+const runs = ref<Run[]>([]), selected = ref(''), previous = ref(''), mode = ref('common'), protocol = ref('tcp'), family = ref('IPv4'), ids = ref<string[]>([]), details = ref<Result>(), waiting = ref(false), error = ref(''), catalog = ref<Catalog>(), confirmDelete = ref(false)
+const peer=ref(''),peerRuns=ref<Run[]>([]),batchNodes=ref<string[]>([])
+const routes = ref('reference'), queries=ref(false), bandwidth=ref<string[]>([]), acceptBandwidth=ref(false)
+const endpoint = computed(() => '/api/health?node=' + encodeURIComponent(props.node))
+const report = computed(() => runs.value.find(r => r.ID === selected.value) || runs.value[0])
+const running = computed(() => runs.value.find(r => r.State === 'running'))
+const targets = computed(() => (catalog.value?.Targets || []).filter(x => x.Protocol === protocol.value && x.Family === family.value))
+const comparing = computed(() => (peer.value?peerRuns.value:runs.value).find(r=>r.ID===previous.value))
+const comparable = computed(()=>{const a=report.value,b=comparing.value;return !!(a?.TargetSet && b?.TargetSet && a.TargetSet===b.TargetSet && b.Family===a.Family && b.Protocol===a.Protocol && (!peer.value || !!a.Batch && a.Batch===b.Batch && Math.abs(a.Started-b.Started)<=300))})
+const lookup = computed(() => new Map(report.value?.Results.filter(r=>r.Province&&r.Carrier).map(r=>[r.Province+'/'+r.Carrier,r]) || []))
+const status: Record<string,[string,string]> = {
+ running:['正在检测','Running'], complete:['完成','Complete'], partial:['部分完成','Partial'], failed:['失败','Failed'], success:['成功','Passed'], cancelled:['已取消','Cancelled'], timeout:['超时','Timed out'], interrupted:['已中断','Interrupted'], insufficient:['样本不足','Too few samples'], refused:['连接被拒绝','Connection refused'], permission:['权限不足','Permission denied'], unavailable:['无法检测','Unavailable'], unapproved:['未获准','Not approved'], referenced:['引用历史','Reused history'], reached:['已到达','Reached'], unconfirmed:['终点未确认','Endpoint unconfirmed'], budget:['流量预算不足','Budget exceeded']
+}
+const name = (s:string) => status[s] ? t(...status[s]) : s
+const regions = 'BJ TJ HE SX NM LN JL HL SH JS ZJ AH FJ JX SD HA HB HN GD GX HI CQ SC GZ YN XZ SN GS QH NX XJ'.split(' ')
+const zhRegions = '北京 天津 河北 山西 内蒙古 辽宁 吉林 黑龙江 上海 江苏 浙江 安徽 福建 江西 山东 河南 湖北 湖南 广东 广西 海南 重庆 四川 贵州 云南 西藏 陕西 甘肃 青海 宁夏 新疆'.split(' ')
+const enRegions = 'Beijing Tianjin Hebei Shanxi Inner_Mongolia Liaoning Jilin Heilongjiang Shanghai Jiangsu Zhejiang Anhui Fujian Jiangxi Shandong Henan Hubei Hunan Guangdong Guangxi Hainan Chongqing Sichuan Guizhou Yunnan Tibet Shaanxi Gansu Qinghai Ningxia Xinjiang'.replaceAll('_','~').split(' ').map(v=>v.replaceAll('~',' '))
+const regionName=(id:string)=>t(zhRegions[regions.indexOf(id)]||id,enRegions[regions.indexOf(id)]||id)
+const regionList=computed(()=>['JX',...(catalog.value?.Regions||regions).filter(x=>x!=='JX')])
+const carriers=['telecom','unicom','mobile']
+let tick=0, mounted=false, seq=0
+function mock() {
+ catalog.value={ Regions:regions,Carriers:carriers,Targets:[] }
+ const results:Result[]=regions.flatMap((province,i)=>carriers.map((carrier,j)=>{
+  const ms=145+i*1.5+j*7
+  return {ID:province+'-'+carrier,Province:province,Carrier:carrier,Protocol:'tcp',Family:'IPv4',Attempts:Array.from({length:5},()=>({MS:ms,Failure:''})),Median:ms,Status:'success'}
+ }))
+ runs.value=[{ID:'demo',Mode:'national',Family:'IPv4',Protocol:'tcp',State:'complete',Configured:93,Started:1766178300,Ended:1766178360,Results:results,Network:{Congestion:'bbr',DefaultQueue:'fq',TCPReceive:'4096 131072 16777216',TCPSend:'4096 16384 16777216'}}]
+}
+async function reload(loadCatalog=false) {
+ if (demo) {mock();return}
+ const v=++seq, u=endpoint.value
+ try {
+  const next=await api<Run[]>(u)
+  if(v!==seq || u!==endpoint.value)return
+  runs.value=next
+  if(loadCatalog) {
+   const c=await api<Catalog>(u+'&catalog=1')
+   if(u===endpoint.value){catalog.value=c;if(c.Remote&&mode.value==='common')mode.value='national'}
+  }
+ } catch {if(v===seq)error.value=t('当前节点体检不可用','Health checks unavailable for this node')}
+}
+async function submit(action:string) {
+ if (demo) return
+ waiting.value=true;error.value=''
+ try {
+  const id=action==='cancel'?running.value?.ID:report.value?.ID
+  const retry=action==='retry'
+  if(retry) action='start'
+  const batch = !retry && action==='start' && mode.value==='national' && batchNodes.value.length ? crypto.randomUUID() : ''
+  const payload={Action:action,ID:id||'',RetryOf:retry?id||'':'',Token:action==='start'?crypto.randomUUID():'',Batch:batch,Mode:mode.value,Family:family.value,Protocol:protocol.value,Routes:catalog.value?.Remote||batch?'skip':routes.value,External:!batch&&queries.value,Bandwidth:batch?[]:bandwidth.value,AcceptBandwidth:!batch&&acceptBandwidth.value,Targets:!retry&&mode.value==='custom'?ids.value:[]}
+  const r=await api<Run>(endpoint.value,payload)
+  if(batch){
+   const results=await Promise.allSettled(batchNodes.value.filter(n=>n!==props.node).map(n=>api<Run>('/api/health?node='+encodeURIComponent(n),{...payload,Token:crypto.randomUUID()})))
+   if(results.some(x=>x.status==='rejected'))error.value=t('有节点未能启动；已启动节点不受影响。','Some nodes could not start. Other runs continue.')
+  }
+  if(r?.ID)selected.value=r.ID
+  confirmDelete.value=false
+  await reload()
+ } catch(e) {error.value=e instanceof Error?e.message:t('操作失败','Action failed')}
+ finally{waiting.value=false}
+}
+function exportReport() {
+ const r=report.value
+ if(!r)return
+ const safe={Mode:r.Mode,Family:r.Family,Protocol:r.Protocol,State:r.State,Started:r.Started,Ended:r.Ended,Configured:r.Configured,Network:r.Network,Results:r.Results.map(({ID,...rest})=>rest),Paths:r.Paths?.map(x=>({Mode:x.Mode,Status:x.Status,Tier:x.Tier,Visible:x.Trace?.Visible,Attempts:x.Trace?.Attempts})),External:r.External?.map(x=>({Kind:x.Kind,Region:x.Region,Status:x.Status,Family:x.Family,Origin:x.BGP?.Origin,Speed:x.Speed}))}
+ const url=URL.createObjectURL(new Blob([JSON.stringify(safe,null,2)],{type:'application/json'}))
+ const a=document.createElement('a');a.href=url;a.download='vpslens-health.json';a.click()
+ setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+function delta(r:Result) {
+ const p=comparing.value
+ if(!p || !comparable.value || r.Median==null)return ''
+ const other=p.Results.find(x=>x.ID===r.ID)
+ if(other?.Median==null || r.Status!=='success'||other.Status!=='success')return ''
+ return (r.Median-other.Median).toFixed(1)+' ms'
+}
+watch(peer,async(n)=>{previous.value='';peerRuns.value=[];if(!n||demo)return;try{const rs=await api<Run[]>('/api/health?node='+encodeURIComponent(n));if(peer.value===n)peerRuns.value=rs}catch{}})
+watch(()=>props.node,()=>{runs.value=[];selected.value='';previous.value='';catalog.value=undefined;details.value=undefined;ids.value=[];batchNodes.value=[];peer.value='';peerRuns.value=[];queries.value=false;bandwidth.value=[];acceptBandwidth.value=false;routes.value='reference';error.value='';if(mounted)void reload(true)})
+watch([mode,protocol,family],()=>{ids.value=[];batchNodes.value=[]})
+onMounted(()=>{mounted=true;void reload(true);if(!demo)tick=window.setInterval(()=>{if(!document.hidden)void reload()},2500)})
+onUnmounted(()=>{mounted=false;seq++;window.clearInterval(tick)})
+</script>
+
+<template>
+<section class="card health" aria-labelledby="health-title">
+ <div class="row"><button class="link" @click="emit('back')">{{ t('‹ 返回','‹ Back') }}</button><h2 id="health-title">{{ t('网络体检','Network health') }}</h2></div>
+ <p v-if="demo">{{ t('仅为模拟数据，不发送探测。','Simulated data only. No probes are sent.') }}</p>
+ <p v-if="error" class="bad" role="alert">{{ error }}</p>
+ <form v-if="!demo && !running && (!catalog?.Remote || catalog?.Ready)" class="health-controls" @submit.prevent="submit('start')">
+  <label>{{ t('模式','Mode') }}<select v-model="mode"><option v-if="!catalog?.Remote" value="common">{{ t('常用目标','Common targets') }}</option><option value="national">{{ t('全国三网','National matrix') }}</option><option value="custom">{{ t('自定义','Custom') }}</option></select></label>
+  <label>{{ t('地址族','Address family') }}<select v-model="family"><option>IPv4</option><option>IPv6</option></select></label>
+  <label>{{ t('测量协议','Protocol') }}<select v-model="protocol"><option value="tcp">{{ t('TCP 建连','TCP connect') }}</option><option value="icmp">ICMP</option></select></label>
+  <fieldset v-if="mode==='custom'"><legend>{{t('选择已批准目标','Select approved targets')}}</legend><label v-for="x in targets" :key="x.ID"><input v-model="ids" :value="x.ID" type="checkbox">{{x.Alias}}</label><p v-if="!targets.length">{{t('无对应目标','No matching targets')}}</p></fieldset>
+  <label v-if="!catalog?.Remote">{{t('回程路径','Return path')}}<select v-model="routes"><option value="reference">{{t('引用 15 分钟内匹配记录','Reuse matching trace within 15 min')}}</option><option value="skip">{{t('跳过','Skip')}}</option><option value="retest">{{t('重新检测','Measure again')}}</option></select></label>
+  <fieldset v-if="mode==='national' && nodes.some(x=>x!==node)"><legend>{{t('同批增加节点（仅延迟）','Add nodes to this batch (latency only)')}}</legend>
+   <label v-for="x in nodes.filter(x=>x!==node)" :key="x"><input v-model="batchNodes" type="checkbox" :value="x">{{x}}</label>
+   <p>{{t('同批只比较目标、地址族和协议一致且五分钟内启动的报告。','Only compare matching target sets, address families and protocols started within five minutes of each other.') }}</p>
+  </fieldset>
+  <fieldset v-if="!batchNodes.length && (catalog?.Queries || catalog?.Bandwidth?.length)"><legend>{{t('可选外部服务（默认关闭）','Optional external services (off by default)')}}</legend>
+   <label v-if="catalog?.Queries"><input type="checkbox" v-model="queries">{{t('允许已配置的出口、BGP 和 STUN 查询；服务方可见出口地址','Allow configured egress, BGP and STUN lookups; providers can see the egress address')}}</label>
+   <label v-for="x in catalog?.Bandwidth" :key="x.ID"><input type="checkbox" v-model="bandwidth" :value="x.ID">{{t('带宽','Bandwidth')}} · {{x.ID}}</label>
+   <label v-if="bandwidth.length"><input type="checkbox" v-model="acceptBandwidth">{{t('确认每个端点下载 4 MiB、上传 1 MiB（另计协议开销）','Confirm 4 MiB download + 1 MiB upload per endpoint (plus protocol overhead)')}}</label>
+  </fieldset>
+  <p>{{ t('由 VPS 发起。仅对已批准目标发包，每个端点最多 5 次。','The VPS sends up to 5 probes per approved endpoint.') }}</p>
+  <button type="submit" :disabled="waiting || (mode==='custom' && !ids.length) || (!!bandwidth.length && !acceptBandwidth)">{{ t('开始体检','Start check') }}</button>
+ </form>
+ <p v-if="catalog?.Remote && !catalog?.Ready">{{t('此 Agent 尚未启用体检。既有监控不受影响。','This agent has not enabled health checks. Monitoring is unchanged.')}}</p>
+ <div v-if="running" role="status"><p>{{ t('关掉页面后继续。','This keeps running after the page closes.') }} {{running.Results.length}} / {{running.Configured}}</p><button :disabled="waiting" @click="submit('cancel')">{{t('停止并保留','Stop and keep results')}}</button></div>
+ <div v-if="report" class="health-report">
+  <div class="row"><label>{{t('历史报告','History')}} <select v-model="selected"><option value="">{{t('最新','Latest')}}</option><option v-for="r in runs" :key="r.ID" :value="r.ID">{{stamp(r.Started)}} · {{name(r.State)}}</option></select></label><button @click="exportReport">{{t('导出脱敏 JSON','Export redacted JSON')}}</button></div>
+  <label v-if="!demo && nodes.some(x=>x!==node)">{{t('对比节点','Compare node')}} <select v-model="peer"><option value="">{{t('本机历史','This node history')}}</option><option v-for="x in nodes.filter(x=>x!==node)" :key="x">{{x}}</option></select></label>
+  <label v-if="(peer?peerRuns:runs).some(x=>x.ID!==report?.ID)">{{ t('对比报告','Compare report') }} <select v-model="previous"><option value="">{{t('不对比','None')}}</option><option v-for="r in (peer?peerRuns:runs).filter(x=>x.ID!==report?.ID)" :key="r.ID" :value="r.ID">{{stamp(r.Started)}}</option></select></label>
+  <p v-if="comparing && !comparable">{{t('目标、协议、地址族或发起时间不一致；仅显示并列结果，不排名。','Targets, protocol, family, or start time do not match. Shown side by side without ranking.')}}</p>
+  <ul v-if="comparing"><li v-for="x in comparing.Results" :key="x.ID">{{x.ID}} · {{x.Median==null?name(x.Status):x.Median.toFixed(1)+' ms'}}</li></ul>
+  <p>{{ name(report.State) }} · {{stamp(report.Started)}} · {{ report.Family }} · {{ report.Protocol==='tcp'?t('TCP 建连','TCP connect'):'ICMP' }}</p>
+  <p>{{t('已配置','Configured')}} {{report.Configured}} · {{t('成功','Passed')}} {{report.Results.filter(x=>x.Status==='success').length}} · {{t('未成功','Not passed')}} {{report.Results.filter(x=>x.Status!=='success').length}}<span v-if="report.Mode==='national'"> · {{t('未配','Unconfigured')}} {{93-report.Configured}}</span></p>
+  <div class="health-grid">
+  <table v-if="report.Mode==='national'">
+   <thead><tr><th>{{t('地区','Region')}}</th><th>{{t('电信','Telecom')}}</th><th>{{t('联通','Unicom')}}</th><th>{{t('移动','Mobile')}}</th></tr></thead>
+   <tbody><tr v-for="region in regionList" :key="region"><th scope="row">{{regionName(region)}}</th><td v-for="carrier in carriers" :key="carrier">
+    <button v-if="lookup.get(region+'/'+carrier)" class="link" @click="details=lookup.get(region+'/'+carrier)">{{lookup.get(region+'/'+carrier)?.Median?.toFixed(1) ?? name(lookup.get(region+'/'+carrier)?.Status||'')}} <small v-if="lookup.get(region+'/'+carrier) && delta(lookup.get(region+'/'+carrier)!)">{{delta(lookup.get(region+'/'+carrier)!)}}</small></button>
+    <span v-else>{{t('未配／无结果','Not configured / no result')}}</span>
+   </td></tr></tbody>
+  </table>
+  <ul v-else><li v-for="r in report.Results" :key="r.ID"><button class="link" @click="details=r">{{r.ID}} · {{r.Median==null ? name(r.Status) : r.Median.toFixed(1)+' ms'}} <small v-if="delta(r)">{{delta(r)}}</small></button></li></ul>
+  <aside>
+   <section v-if="details" aria-live="polite"><h3>{{details.ID}} · {{name(details.Status)}}</h3><ol><li v-for="(a,i) in details.Attempts" :key="i">{{a.MS==null?name(a.Failure):a.MS.toFixed(1)+' ms'}}</li></ol><button @click="details=undefined">{{t('关闭详情','Close details')}}</button></section>
+   <h3 v-if="report.Paths?.length">{{t('回程线路','Return routes')}}</h3>
+   <details v-for="x in report.Paths" :key="x.ID"><summary>{{x.ID}} · {{name(x.Status)}} <span v-if="x.Tier">{{x.Tier.endsWith('gia')?t('疑似 CN2 GIA','Suspected CN2 GIA'):t('疑似 CN2 GT','Suspected CN2 GT')}}</span></summary>
+    <p>{{t('国际段','International')}} {{x.Trace?.Details?.International||t('未知','Unknown')}} · {{t('入口','Entrance')}} {{x.Trace?.Details?.Entrance||t('未知','Unknown')}} · {{t('接入网','Access')}} {{x.Trace?.Details?.Access||t('未知','Unknown')}}</p>
+    <p v-for="a in x.Trace?.Attempts" :key="a.Method">{{a.Method}} · {{name(a.Status)}} · {{a.Visible}} {{t('可见跳','visible hops')}}</p>
+   </details>
+   <h3>{{t('外部服务','External services')}}</h3>
+   <p v-if="!report.External?.length">{{t('未启用','Not used')}}</p>
+   <p v-for="(x,i) in report.External" :key="i">{{x.Kind}} · {{name(x.Status)}} <span v-if="x.BGP">AS{{x.BGP.Origin}} · {{x.BGP.Prefix}}</span><span v-if="x.Speed">↓ {{x.Speed.DownloadBytes}} B / {{x.Speed.DownloadMS.toFixed(0)}} ms · ↑ {{x.Speed.UploadBytes}} B / {{x.Speed.UploadMS.toFixed(0)}} ms</span></p>
+   <h3>{{t('本机网络配置','Local network settings')}}</h3>
+   <dl><dt>{{t('拥塞算法','Congestion control')}}</dt><dd>{{report.Network.Congestion||t('未知','Unknown')}}</dd><dt>{{t('默认队列（非网卡实测）','Default queue (not measured NIC queue)')}}</dt><dd>{{report.Network.DefaultQueue||t('未知','Unknown')}}</dd><dt>{{t('TCP 收 / 发缓冲区','TCP receive / send buffers')}}</dt><dd>{{report.Network.TCPReceive||'—'}} / {{report.Network.TCPSend||'—'}}</dd></dl>
+  </aside>
+  </div>
+  <p v-if="!demo && report.State!=='running'"><button v-if="!catalog?.Remote && report.Results.some(x=>x.Status!=='success')" :disabled="waiting || !!running" @click="submit('retry')">{{t('只重测失败项','Retry failed items')}}</button><button v-if="!confirmDelete" @click="confirmDelete=true">{{t('删除报告','Delete report')}}</button><button v-else :disabled="waiting" @click="submit('delete')">{{t('确认删除','Confirm deletion')}}</button></p>
+ </div>
+</section>
+</template>
+
+<style scoped>
+.health h2{font-size:1.2rem}.health-controls,.health-report{display:grid;gap:.75rem}.health-controls label{display:inline-flex;flex-wrap:wrap;gap:.35rem;align-items:center}.health button,.health select{min-height:44px}.health table{width:100%;text-align:center;table-layout:fixed;font-size:.85rem}.health th,.health td{padding:.25rem;overflow-wrap:anywhere}.health table .link{overflow-wrap:anywhere;display:block;width:100%}.health small{display:block}
+@media(min-width:840px){.health-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1rem}.health-controls{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>

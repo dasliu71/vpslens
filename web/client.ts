@@ -48,6 +48,8 @@ export type Speed = {
   Attempts: number
 }
 export type Route = {
+  Details?: {Foreign:string;International:string;Entrance:string;Access:string;Source:string;Revision:string;MeasuredAt:number;Conflict:boolean}
+ Attempts?: { Method:string; Reached:boolean; At:number; Visible:number; Status:string }[]
   Alternate?: 'icmp-reached' | 'icmp-unavailable' | 'icmp-unconfirmed'
   TCPAt?: number
   TCPMS?: number

@@ -4,6 +4,7 @@ import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import Spark from './Spark.vue'
 import { demo, api, stamp, val, pathNames, type Device, type Speed } from './client'
 import Routes from './Routes.vue'
+import Health from './Health.vue'
 import SpeedPanel from './SpeedPanel.vue'
 import Compare from './Compare.vue'
 import Guide from './DemoHome.vue'
@@ -70,10 +71,13 @@ function choose(id: string) {
   page.value = 'single'
   window.scrollTo(0, 0)
 }
+const healthScroll = ref(0)
+function openHealth() { healthScroll.value=window.scrollY; goto('health') }
+function backHealth() { goto('single'); requestAnimationFrame(()=>window.scrollTo(0,healthScroll.value)) }
 const level = ref(0)
 function scene() {
   const hash = location.hash.slice(1)
-  page.value = ['single', 'fleet', 'compare', 'speed', 'routes', 'traffic'].includes(hash)
+  page.value = ['single', 'fleet', 'compare', 'speed', 'routes', 'traffic', 'health'].includes(hash)
     ? hash
     : 'guide'
   level.value = 0
@@ -556,6 +560,7 @@ const detail = computed(() => hist.value?.Probe)
       >‹ {{ t('演示首页', 'All demos') }}</a
     >
     <DemoHome v-if="demo && page === 'guide'" />
+    <Health v-else-if="page === 'health'" :node="name" :nodes="nodes.map(n=>n.Name)" @back="backHealth" />
     <Routes
       v-else-if="demo && page === 'routes'"
       :name="name"
@@ -764,6 +769,7 @@ const detail = computed(() => hist.value?.Probe)
             tr('橙色标记表示该时段有探测失败')
           }}</small>
         </section>
+        <section class="card"><button class="link" @click="openHealth">{{ t('网络体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button></section>
         <Routes
           v-if="name"
           :name="name"
