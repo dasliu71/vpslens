@@ -216,27 +216,6 @@ type HealthBandwidth struct {
 	DownloadMS, UploadMS       float64
 }
 
-func measureHealthBandwidth(ctx context.Context, c *http.Client, endpoint string) (HealthBandwidth, error) {
-	var out HealthBandwidth
-	start := time.Now()
-	n, e := healthHTTP(ctx, c, http.MethodGet, endpoint, nil, 4<<20, io.Discard)
-	out.DownloadBytes = n
-	out.DownloadMS = float64(time.Since(start).Microseconds()) / 1000
-	if e != nil || n != 4<<20 {
-		return out, errors.New("download did not return 4 MiB")
-	}
-	start = time.Now()
-	upload := bytes.NewReader(make([]byte, 1<<20))
-	var receipt bytes.Buffer
-	_, e = healthHTTP(ctx, c, http.MethodPost, endpoint, upload, 128, &receipt)
-	out.UploadBytes = int64(upload.Size()) - int64(upload.Len())
-	out.UploadMS = float64(time.Since(start).Microseconds()) / 1000
-	if e != nil || out.UploadBytes != 1<<20 || strings.TrimSpace(receipt.String()) != "1048576" {
-		return out, errors.New("upload receipt did not confirm 1 MiB")
-	}
-	return out, nil
-}
-
 type HealthServices struct {
 	Egress    *HealthHTTPS
 	BGP       *HealthHTTPS
@@ -308,7 +287,7 @@ func (m *meter) reserveHealthBytes(total int64, limitMiB int) bool {
 	return true
 }
 
-func (s *server) healthExternal(ctx context.Context, query bool, speeds []string) []HealthExternalResult {
+func (s *server) healthExternal(ctx context.Context, query bool) []HealthExternalResult {
 	if s.cfg.HealthServices == nil {
 		return nil
 	}
@@ -356,30 +335,6 @@ func (s *server) healthExternal(ctx context.Context, query bool, speeds []string
 				bits = 48
 			}
 			r.Mapping = netip.PrefixFrom(a.Addr(), bits).Masked().String()
-		}
-		out = append(out, r)
-	}
-	selected := map[string]bool{}
-	for _, id := range speeds {
-		selected[id] = true
-	}
-	for _, v := range cfg.Bandwidth {
-		if !selected[v.ID] || ctx.Err() != nil {
-			continue
-		}
-		r := mark("bandwidth")
-		r.ID, r.Region = v.ID, v.Region
-		if !s.meter.reserveHealthBytes((5<<20)+129, s.cfg.HourlyMiB) {
-			r.Status = "budget"
-			out = append(out, r)
-			continue
-		}
-		if c, url, e := v.Endpoint.open(); e == nil {
-			b, e := measureHealthBandwidth(ctx, c, url)
-			r.Speed = &b
-			if e == nil {
-				r.Status = "success"
-			}
 		}
 		out = append(out, r)
 	}

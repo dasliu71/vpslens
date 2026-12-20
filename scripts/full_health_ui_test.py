@@ -1,0 +1,117 @@
+"""Isolated browser acceptance for the full-check UI.
+
+Requires a freshly built VPSLens binary and Chromium. Network evidence is
+synthetic; no WAN targets are contacted.
+"""
+import argparse, json, pathlib, socket, subprocess, tempfile, time
+from playwright.sync_api import sync_playwright
+args=argparse.ArgumentParser(description=__doc__)
+args.add_argument('--binary', default='./vpslens', type=pathlib.Path)
+args.add_argument('--chromium', default=None)
+options=args.parse_args()
+binary=options.binary.resolve()
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1",0))
+    port=listener.getsockname()[1]
+host=f"http://127.0.0.1:{port}"
+with tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp)
+    (root/"test.json").write_text(json.dumps({"Name":"Fixture standalone","HealthServices":{},"Targets":{}}))
+    process=subprocess.Popen([str(binary),"-config","test.json","-port",str(port)],cwd=tmp,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    try:
+        key=root/"vpslens.db.key"
+        for _ in range(100):
+            if key.exists():break
+            if process.poll() is not None: raise RuntimeError(process.stderr.read().decode())
+            time.sleep(.05)
+        with sync_playwright() as playwright:
+            browser=playwright.chromium.launch(executable_path=options.chromium,args=["--no-sandbox","--disable-gpu","--no-proxy-server"])
+            page=browser.new_page(viewport={"width":390,"height":844},locale="zh-CN",is_mobile=True,has_touch=True,accept_downloads=True)
+            run=None
+            errors=[]
+            page.on("pageerror",lambda e: errors.append(str(e)))
+            def intercept(route):
+                global run
+                if route.request.method=="GET":
+                    if "history=1" in route.request.url:
+                        route.fulfill(json=[{"ID":run["ID"],"Started":run["Started"],"Ended":run["Ended"],"State":"cancelled"}])
+                        return
+                    data={"Ready":True,"Budget":10_000_000_000,**({"Run":run} if run else {})}
+                    if "report=1" in route.request.url:
+                        data["Comparison"]={"Available":False,"Reason":"current-incomplete"}
+                        data["Evidence"]=[
+                            {"Stage":1,"Slot":"local","Local":{"MTU":1500}},
+                            {"Stage":2,"Slot":"JX/telecom","Latency":{"Province":"JX","Carrier":"telecom","Stats":{"Median":154.45,"P95":215.8,"Valid":19,"Attempts":20}}},
+                            {"Stage":3,"Slot":"JX/telecom/tcp","Route":{"Province":"JX","Carrier":"telecom","Protocol":"tcp","Status":"reached","Reached":True,"Visible":12,"AS":[4134,4809,4837,9808,58453,58807,23911,13335,1239,3356],"Hops":[{"TTL":1,"AS":4134,"RTTMS":3.5}],"Access":"163","Backbone":"CN2 clues"}},
+                        ]
+                    route.fulfill(json=data)
+                    return
+                payload=route.request.post_data_json
+                if payload["Action"]=="start":
+                    assert payload["Confirm"] is True and set(payload)=={"Action","ID","Confirm"}
+                    run={"ID":payload["ID"],"Started":int(time.time()),"Updated":int(time.time()),"Ended":0,"Stage":2,"Done":5,"Total":18,"Bytes":2000000,"State":"running"}
+                    route.fulfill(json=run)
+                else:
+                    assert payload["Action"]=="cancel" and payload["ID"]==run["ID"]
+                    run["State"]="cancelled"
+                    route.fulfill(status=202)
+            page.route("**/api/health/full*",intercept)
+            page.goto(host)
+            page.locator("input[type=password]").fill(key.read_text().strip())
+            page.locator("form button").click()
+            card=page.locator(".health-full")
+            card.get_by_role("button",name="开始完整体检").wait_for()
+            for width in [320,375,390,430]:
+                page.set_viewport_size({"width":width,"height":844})
+                assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
+                assert not page.get_by_text("网络质量体检 · 查看报告或选择项目").count(), width
+            card.get_by_role("button",name="开始完整体检").click()
+            assert page.get_by_text("本次双向预算", exact=False).count() == 0
+            page.get_by_role("button",name="确认开始").click()
+            card.get_by_text("重点延迟 · 5/18").wait_for()
+            page.reload()
+            card.get_by_text("重点延迟 · 5/18").wait_for()
+            card.get_by_role("button",name="停止体检").click()
+            card.get_by_text("已停止").wait_for()
+            card.get_by_role("button",name="查看报告").click()
+            card.get_by_text("三网回程",exact=True).click()
+            card.get_by_text("已到达 · 12 可见跳").wait_for()
+            card.get_by_text("查看脱敏逐跳证据").click()
+            card.get_by_text("TTL 1 · AS4134 · 3.5 ms").wait_for()
+            card.get_by_text("与可比较的上次记录对照",exact=True).click()
+            card.get_by_text("本次未完成，不计算差值。").wait_for()
+            with page.expect_download() as downloaded:
+                card.get_by_role("button",name="保存脱敏 JSON").click()
+            file=json.loads(pathlib.Path(downloaded.value.path()).read_text())
+            assert file["State"]=="cancelled" and len(file["Evidence"])==3
+            assert "ID" not in file and run["ID"] not in json.dumps(file)
+            card.get_by_role("button",name="预览脱敏长图").click()
+            page.get_by_text("只保存到本地，不会上传。").wait_for()
+            with page.expect_download() as image:
+                page.get_by_role("button",name="保存长图").click()
+            assert pathlib.Path(image.value.path()).read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
+            page.get_by_role("button",name="关闭预览").click()
+            card.get_by_role("button",name="体检历史").click()
+            card.get_by_text("北京时间 20–23 时").wait_for()
+            card.locator("select").select_option("30")
+            card.locator(".health-full-history li").wait_for()
+            for scheme in ["light","dark"]:
+                page.emulate_media(color_scheme=scheme)
+                for width in [320,375,390,430]:
+                    page.set_viewport_size({"width":width,"height":844})
+                    assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), (scheme,width)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (scheme,width)
+            old_id=run["ID"]
+            card.get_by_role("button",name="开始完整体检").click()
+            page.get_by_role("button",name="确认开始").click()
+            card.get_by_text("重点延迟 · 5/18").wait_for()
+            assert run["ID"] != old_id
+            card.get_by_role("button",name="停止体检").click()
+            card.get_by_text("已停止",exact=False).first.wait_for()
+            assert not errors, errors
+            print("PASS: synthetic full-check card at 320/375/390/430px, one confirmation, progress after reload, cancellation, and history, guarded comparison, redacted JSON and PNG preview in light/dark modes")
+            browser.close()
+    finally:
+        process.terminate()
+        try: process.wait(3)
+        except subprocess.TimeoutExpired: process.kill(); process.wait()

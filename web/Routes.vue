@@ -13,7 +13,7 @@ const recent = computed(() =>
   ),
 )
 function shortPath(r: Route) {
-  if(r.Quality) return r.Quality.Transit+' → '+r.Quality.Line
+  if(r.Quality) return r.Quality.Transit+' → '+(r.Quality.Raw || r.Quality.Line)
   if(r.Details?.International && r.Details.Access) return (r.Details.International==='CN2 clues'?t('CN2 特征','CN2 clues'):r.Details.International)+' → '+r.Details.Access
   if (r.Segment) {
     const tail = r.Tail?.split(' ')[0]

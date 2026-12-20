@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.5.0 · On-demand network diagnostics / 按需网络体检
+
+- Add repeatable, confirmed background checks for network information, regional
+  latency and TCP/UDP route evidence, with mobile progress, history and redacted exports.
+- Remove domestic and international throughput tests and their admission gates.
+  Keep live transfer rates, traffic accounting, and saved history.
+- 手机一键体检保留基础信息、重点延迟和三网回程；取消国内及国际吞吐，
+  保留实时速率、流量统计和历史记录。
+
 ## 6.4.1 · Adjacent transit hops / 连续近端跳点
 
 Handle multiple adjacent, low-latency AS4134 hops before a sustained jump into CN2. Re-evaluate matching route history on read and keep the stored observations intact. Labels remain estimates.

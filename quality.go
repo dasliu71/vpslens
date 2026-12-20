@@ -171,20 +171,3 @@ func qualityLabel(hops []Hop) *QualityLabel {
 	q.Line = q.Raw
 	return q
 }
-
-// Never mix independent jobs or reuse old observations to promote a label.
-func applyQualityBatch(paths []HealthPath) {
-	gia := false
-	for _, p := range paths {
-		if p.Source == "live" && p.Trace != nil && p.Trace.Quality != nil && strings.HasSuffix(p.Trace.Quality.Raw, "GIA") {
-			gia = true
-		}
-	}
-	if gia {
-		for _, p := range paths {
-			if p.Source == "live" && p.Trace != nil && p.Trace.Quality != nil && p.Trace.Quality.Raw == "CN2GT" {
-				p.Trace.Quality.Line = "CN2GIA"
-			}
-		}
-	}
-}

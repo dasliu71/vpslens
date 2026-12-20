@@ -1,0 +1,130 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+const v65ApprovalLimit = 64 << 10
+
+// Local-only admission document. Its references identify evidence an
+// operator has already inspected; a URL or a discoverable port alone never
+// proves authorization. No fields are populated from the panel.
+type v65Approval struct {
+	Schema int
+
+	PriorityProvince, EgressInterface string
+
+	NetworkApproved, EgressCounterVerified bool
+
+	// Optional, operator-only ceiling for the shared egress interface.
+	InterfaceGuardMiB uint64
+
+	Measurements []v65ApprovalTarget
+	PacketEcho   v65ApprovalTarget
+}
+
+type v65ApprovalTarget struct {
+	ID, Kind, Province, Carrier string
+	Address                     netip.Addr
+	Port, UDPPort, BackupPort   uint16
+	Protocols                   []string
+	OperatorURL, PermissionURL  string
+	VerifiedOn                  time.Time
+}
+
+var errV65Approval = errors.New("measurement approvals or egress attestation missing, expired, or invalid")
+
+func v65ReadLocalApproval(input io.Reader, now time.Time) (v65Approval, error) {
+	var a v65Approval
+	if input == nil {
+		return a, errV65Approval
+	}
+	limited := &io.LimitedReader{R: input, N: v65ApprovalLimit + 1}
+	if decode(limited, &a) != nil || limited.N <= 0 || !a.valid(now) {
+		return v65Approval{}, errV65Approval
+	}
+	return a, nil
+}
+
+func (a v65Approval) valid(now time.Time) bool {
+	if a.Schema != 3 || a.InterfaceGuardMiB != 0 && (a.InterfaceGuardMiB < 96 || a.InterfaceGuardMiB > 256) {
+		return false
+	}
+	if !a.NetworkApproved || !a.EgressCounterVerified ||
+		strings.TrimSpace(a.EgressInterface) != a.EgressInterface || !label.MatchString(a.EgressInterface) ||
+		a.EgressInterface == "lo" || len(a.EgressInterface) > 15 ||
+
+		len(a.Measurements) < 30 || len(a.Measurements) > 60 || !a.PacketEcho.valid(now) ||
+		(a.PacketEcho.Kind != "udp-echo" && a.PacketEcho.Kind != "udp-pmtu") {
+		return false
+	}
+	plan := a.plan()
+	if len(plan.readiness(a.PriorityProvince)) != 0 {
+		return false
+	}
+	for _, t := range a.Measurements {
+		if !t.valid(now) || t.ID == a.PacketEcho.ID {
+			return false
+		}
+	}
+	return true
+}
+
+func (a v65Approval) plan() v65Plan {
+	limit := v65DiagnosticLimit
+	if a.InterfaceGuardMiB != 0 {
+		limit = a.InterfaceGuardMiB << 20
+	}
+	p := v65Plan{QuotaRemaining: limit, Budget: limit, CounterVerified: a.EgressCounterVerified}
+	for _, entry := range a.Measurements {
+		p.Targets = append(p.Targets, entry.target())
+	}
+	return p
+}
+
+func (t v65ApprovalTarget) target() v65Target {
+	return v65Target{ID: t.ID, Kind: t.Kind, Province: t.Province, Carrier: t.Carrier, Address: t.Address, Port: t.Port, UDPPort: t.UDPPort, BackupPort: t.BackupPort,
+		Protocols: slices.Clone(t.Protocols), OperatorEvidence: t.OperatorURL, PermissionEvidence: t.PermissionURL, CheckedAt: t.VerifiedOn}
+}
+
+func (t v65ApprovalTarget) valid(now time.Time) bool {
+	if t.BackupPort != 0 {
+		return false
+	}
+	if !label.MatchString(t.ID) || !t.Address.Is4() || !publicIP(t.Address) || t.Port == 0 || (t.Kind != "route" && t.UDPPort != 0) ||
+		!v65EvidenceReference(t.OperatorURL) || !v65EvidenceReference(t.PermissionURL) ||
+		t.VerifiedOn.IsZero() || t.VerifiedOn.After(now) {
+		return false
+	}
+	var required []string
+	switch t.Kind {
+	case "latency":
+		required = []string{"tcp-connect"}
+	case "route":
+		required = []string{"tcp", "udp"}
+	case "udp-echo":
+		required = []string{"udp-echo-1400"}
+	case "udp-pmtu":
+		required = []string{"udp-pmtu-1400"}
+	default:
+		return false
+	}
+	controls := slices.Clone(t.Protocols)
+	slices.Sort(controls)
+	return slices.Equal(controls, required)
+}
+
+func v65EvidenceReference(s string) bool {
+	if len(s) > 512 {
+		return false
+	}
+	u, e := url.Parse(s)
+	return e == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" &&
+		u.Fragment == "" && strings.Contains(u.Hostname(), ".")
+}

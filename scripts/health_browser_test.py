@@ -142,7 +142,6 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         def add_form_fields(route):
             current=route.fetch().json()
             current["ReturnTargets"]=[dict(ID="synthetic-return",Family="IPv4")]
-            current["Bandwidth"]=[dict(ID="synthetic-bandwidth",Region="fixture")]
             route.fulfill(json=current)
         page.route("**/api/health?node=fixture-hub&catalog=1",add_form_fields)
         page.get_by_role("button",name="‹ 返回").click()
@@ -151,7 +150,6 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.get_by_role("button", name="选择体检项目").click()
         page.get_by_label("回程路径").select_option("deep")
         page.get_by_label("synthetic-return").check()
-        page.get_by_label("带宽 · synthetic-bandwidth").check()
         with page.expect_response(lambda r:r.url.endswith("/api/health?node=fixture-hub") and r.request.method=="POST") as retry:
             page.get_by_role("button",name="只重测失败项").click()
         assert set(retry.value.request.post_data_json)=={"Action","Token","RetryOf"}

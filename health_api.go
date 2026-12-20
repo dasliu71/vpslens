@@ -22,7 +22,8 @@ const healthLeaseBytes = 20 * 1024
 var healthToken = regexp.MustCompile("^[a-zA-Z0-9_-]{16,64}$")
 
 type healthControl struct {
-	measurement *healthBatch // internal fixture injection; production uses fixed runner
+	measurement *healthBatch     // internal fixture injection; production uses fixed runner
+	routeClock  func() time.Time // deterministic schedule-boundary fixtures
 	ctx         context.Context
 	mu          sync.Mutex
 	current     string
@@ -103,20 +104,7 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 					list = append(list, HealthTarget{ID: t.ID, Alias: t.Alias, Province: t.Province, Carrier: t.Carrier, Protocol: t.Protocol, Family: t.Family})
 				}
 			}
-			var bands []map[string]string
-			queries := false
-			if c := s.cfg.HealthServices; c != nil {
-				queries = c.Egress != nil || c.STUN != nil
-				for _, b := range c.Bandwidth {
-					bands = append(bands, map[string]string{"ID": b.ID, "Region": b.Region})
-				}
-			}
-			if s.cfg.HealthServices == nil {
-				queries = true
-				for _, v := range publicSites {
-					bands = append(bands, map[string]string{"ID": v.ID, "Region": v.Region})
-				}
-			}
+			queries := s.cfg.HealthServices == nil || s.cfg.HealthServices.Egress != nil || s.cfg.HealthServices.STUN != nil
 			returnTargets := []map[string]string{}
 			for id, addr := range s.cfg.Returns {
 				if ip, e := netip.ParseAddr(addr); e == nil {
@@ -128,7 +116,7 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			sort.Slice(returnTargets, func(i, j int) bool { return returnTargets[i]["ID"] < returnTargets[j]["ID"] })
-			jsonOut(w, map[string]any{"PublicServices": s.cfg.HealthServices == nil, "Directory": s.cfg.HealthCatalog == nil || len(s.cfg.HealthCatalog.Targets) == 0, "ReturnTargets": returnTargets, "Regions": healthRegions, "Carriers": healthCarriers, "Targets": list, "Queries": queries, "Bandwidth": bands})
+			jsonOut(w, map[string]any{"PublicServices": s.cfg.HealthServices == nil, "Directory": s.cfg.HealthCatalog == nil || len(s.cfg.HealthCatalog.Targets) == 0, "ReturnTargets": returnTargets, "Regions": healthRegions, "Carriers": healthCarriers, "Targets": list, "Queries": queries})
 			return
 		}
 		runs, e := listHealth(s.db, node)
@@ -257,33 +245,11 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(429)
 		return
 	}
-	if in.PublicServices {
-		if s.cfg.HealthServices != nil || len(in.Bandwidth) > 3 || len(in.Bandwidth) > 0 && !in.AcceptBandwidth {
-			w.WriteHeader(400)
-			return
-		}
-	} else if in.External && (s.cfg.HealthServices == nil || s.cfg.HealthServices.Egress == nil && s.cfg.HealthServices.STUN == nil) || len(in.Bandwidth) > 3 || len(in.Bandwidth) > 0 && (!in.AcceptBandwidth || s.cfg.HealthServices == nil) {
+	if len(in.Bandwidth) != 0 || in.AcceptBandwidth ||
+		(in.PublicServices && s.cfg.HealthServices != nil) ||
+		(!in.PublicServices && in.External && (s.cfg.HealthServices == nil || s.cfg.HealthServices.Egress == nil && s.cfg.HealthServices.STUN == nil)) {
 		w.WriteHeader(400)
 		return
-	}
-	if len(in.Bandwidth) > 0 {
-		available := map[string]bool{}
-		if in.PublicServices {
-			for _, v := range publicSites {
-				available[v.ID] = true
-			}
-		} else {
-			for _, v := range s.cfg.HealthServices.Bandwidth {
-				available[v.ID] = true
-			}
-		}
-		for _, id := range in.Bandwidth {
-			if !available[id] {
-				w.WriteHeader(400)
-				return
-			}
-			delete(available, id)
-		}
 	}
 	var retry *HealthRun
 	if in.RetryOf != "" {
@@ -405,7 +371,11 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 	if retry != nil {
 		report.Parent = retry.ID
 	}
-	if len(s.cfg.Returns) > 0 && (s.ctx.running.Load() || time.Until(nextRoute(time.Now())) <= 5*time.Minute) || !s.ctx.diagnostic.TryLock() {
+	scheduleNow := time.Now()
+	if c.routeClock != nil {
+		scheduleNow = c.routeClock()
+	}
+	if len(s.cfg.Returns) > 0 && (s.ctx.running.Load() || nextRoute(scheduleNow).Sub(scheduleNow) <= 5*time.Minute) || !s.ctx.diagnostic.TryLock() {
 		w.WriteHeader(409)
 		return
 	}
@@ -467,9 +437,9 @@ func (s *server) healthAPI(w http.ResponseWriter, r *http.Request) {
 				out.Paths = s.healthPaths(ctx, in.Routes, in.Family, in.RouteIDs)
 			}
 			if in.PublicServices {
-				out.External = s.publicChecks(ctx, in.Family, in.External, in.Bandwidth)
+				out.External = s.publicChecks(ctx, in.Family, in.External)
 			} else {
-				out.External = s.healthExternal(ctx, in.External, in.Bandwidth)
+				out.External = s.healthExternal(ctx, in.External)
 			}
 		}
 		if ctx.Err() != nil && out.State != "failed" {

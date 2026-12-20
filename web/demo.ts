@@ -159,6 +159,15 @@ export function sample(path: string) {
           ],
         })),
       ).flat()
+    case '/api/health/full': {
+      const run = {ID:'demo-network-check',Started:now-1800,Updated:now-1760,Ended:now-1760,Stage:3,Done:24,Total:24,Bytes:65536,State:'complete'}
+      if (query.has('history')) return [{ID:run.ID,State:run.State,Started:run.Started,Ended:run.Ended,WireBytes:run.Bytes}]
+      return {Ready:false,Run:run,...(query.has('report') ? {Evidence:[
+        {Stage:1,Slot:'local',Local:{MTU:1500,Congestion:'bbr'}},
+        {Stage:2,Slot:'JX/telecom',Latency:{Province:'JX',Carrier:'telecom',Stats:{Median:151,P95:165,Valid:20,Attempts:20}}},
+        {Stage:3,Slot:'JX/telecom/tcp',Route:{Province:'JX',Carrier:'telecom',Protocol:'tcp',Status:'unconfirmed',Visible:3}},
+      ]}: {})}
+    }
     case '/api/events':
       return []
     case '/api/history': {
