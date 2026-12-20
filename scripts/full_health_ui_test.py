@@ -42,7 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
                         data["Evidence"]=[
                             {"Stage":1,"Slot":"local","Local":{"MTU":1500}},
                             {"Stage":2,"Slot":"JX/telecom","Latency":{"Province":"JX","Carrier":"telecom","Stats":{"Median":154.45,"P95":215.8,"Valid":19,"Attempts":20}}},
-                            {"Stage":3,"Slot":"JX/telecom/tcp","Route":{"Province":"JX","Carrier":"telecom","Protocol":"tcp","Status":"reached","Reached":True,"Visible":12,"AS":[4134,4809,4837,9808,58453,58807,23911,13335,1239,3356],"Hops":[{"TTL":1,"AS":4134,"RTTMS":3.5}],"Access":"163","Backbone":"CN2 clues"}},
+                            {"Stage":3,"Slot":"JX/telecom/tcp","Route":{"Province":"JX","Carrier":"telecom","Protocol":"tcp","Status":"reached","Reached":True,"Visible":12,"AS":[4134,4809,4837,9808,58453,58807,23911,13335,1239,3356],"Hops":[{"TTL":1,"AS":4134,"RTTMS":3.5}],"Access":"163","Backbone":"CN2 clues","Quality":{"Transit":"AS4134","Raw":"CN2GIA","Line":"CN2GT","EntryTTL":2,"EntryAS":4809,"Approximate":False}}},
+                            {"Stage":3,"Slot":"JX/telecom/udp","Route":{"Province":"JX","Carrier":"telecom","Protocol":"udp","Status":"unconfirmed","Reached":False,"Visible":1,"Hops":[{"TTL":1,"AS":4134}]}},
                         ]
                     route.fulfill(json=data)
                     return
@@ -73,17 +74,32 @@ with tempfile.TemporaryDirectory() as tmp:
             card.get_by_text("重点延迟 · 5/18").wait_for()
             card.get_by_role("button",name="停止体检").click()
             card.get_by_text("已停止").wait_for()
+            actions = card.locator(".health-full-actions").first
+            for width in [320,375,390,430]:
+                page.set_viewport_size({"width":width,"height":844})
+                assert actions.locator("button").count() == 3
+                assert actions.evaluate("""el => {
+                    const buttons = [...el.querySelectorAll('button')].map(b => b.getBoundingClientRect());
+                    return buttons.every((a,i) => a.height >= 44 && buttons.slice(i+1).every(
+                      b => a.right + 7 <= b.left || b.right + 7 <= a.left ||
+                           a.bottom + 7 <= b.top || b.bottom + 7 <= a.top));
+                }"""), width
             card.get_by_role("button",name="查看报告").click()
             card.get_by_text("三网回程",exact=True).click()
             card.get_by_text("已到达 · 12 可见跳").wait_for()
-            card.get_by_text("查看脱敏逐跳证据").click()
+            card.get_by_text("算法推断 · AS4134 → CN2GIA").wait_for()
+            card.get_by_text("此记录未保存线路判定").wait_for()
+            assert not card.get_by_text("CN2GT", exact=False).count()
+            card.get_by_text("查看脱敏逐跳证据").first.click()
             card.get_by_text("TTL 1 · AS4134 · 3.5 ms").wait_for()
             card.get_by_text("与可比较的上次记录对照",exact=True).click()
             card.get_by_text("本次未完成，不计算差值。").wait_for()
             with page.expect_download() as downloaded:
                 card.get_by_role("button",name="保存脱敏 JSON").click()
             file=json.loads(pathlib.Path(downloaded.value.path()).read_text())
-            assert file["State"]=="cancelled" and len(file["Evidence"])==3
+            assert file["State"]=="cancelled" and len(file["Evidence"])==4
+            assert file["Evidence"][2]["Route"]["Quality"]["Raw"]=="CN2GIA"
+            assert "Quality" not in file["Evidence"][3]["Route"]
             assert "ID" not in file and run["ID"] not in json.dumps(file)
             card.get_by_role("button",name="预览脱敏长图").click()
             page.get_by_text("只保存到本地，不会上传。").wait_for()

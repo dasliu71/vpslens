@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { paintHealthShare } from './health-share'
-import { api, stamp } from './client'
+import { api, stamp, type Quality } from './client'
+import { routeQualityText } from './route-quality'
 import { language } from './language'
 
 type Run = { ID:string; Started:number; Updated:number; Ended:number; Stage:number; Done:number; Total:number; Bytes:number; State:string; StopReason?:string; StopInterfaceBytes?:string }
 type Evidence = {
   Stage:number; Slot:string; Local?:{ MTU:number; Congestion?:string; Queue?:string; TCPReceive?:number[]; TCPSend?:number[]; Packet?:{ Protocol:string; IPv4Bytes:number; ExactEcho:boolean; ExactPortUnreachable?:boolean; Loopback:boolean; Status:string } }
   Latency?:{ Province:string; Carrier:string; Stats:{ Median?:number|null; P95?:number|null; Valid:number; Attempts:number; Mean?:number|null; Min?:number|null; Max?:number|null; VariationMS?:number|null; FailureRate?:number|null }}
-  Route?:{ Province:string; Carrier:string; Protocol:string; Status:string; Reached:boolean; Visible:number; AS?: number[]; Access?:string; Backbone?:string; EntranceVerified?:boolean; ConflictingEvidence?:boolean; Hops?:{ TTL:number; AS?:number; RTTMS?:number }[] }
+  Route?:{ Province:string; Carrier:string; Protocol:string; Status:string; Reached:boolean; Visible:number; Quality?:Quality; AS?: number[]; Access?:string; Backbone?:string; EntranceVerified?:boolean; ConflictingEvidence?:boolean; Hops?:{ TTL:number; AS?:number; RTTMS?:number }[] }
 }
 type HistoryRow={ID:string; State:string; Started:number; Ended:number; WireBytes:number}
 type Change={Province:string; Carrier:string; MedianMS:number; P95MS:number; FailurePoints:number}
@@ -136,7 +137,7 @@ async function previewImage(){
       s.lines.push(regionName(r.Province)+' · '+carrierName(r.Carrier)+' · '+ms(r.Stats.Median)+' · P95 '+ms(r.Stats.P95)+' · '+r.Stats.Valid+'/'+r.Stats.Attempts)
     }else if(row.Route){
       const r=row.Route
-      s.lines.push(regionName(r.Province)+' · '+carrierName(r.Carrier)+' · '+r.Protocol.toUpperCase()+' · '+routeStatus(r.Status)+' · '+r.Visible+' '+t('跳','hops'))
+      s.lines.push(regionName(r.Province)+' · '+carrierName(r.Carrier)+' · '+r.Protocol.toUpperCase()+' · '+(r.Quality ? routeQualityText(r.Quality)+' · ' : '')+routeStatus(r.Status)+' · '+r.Visible+' '+t('跳','hops'))
 
     }
   }
@@ -222,11 +223,13 @@ onUnmounted(()=>{
       <p v-if="state?.Run">{{ stamp(state.Run.Ended || state.Run.Started) }} · {{ stateText }}</p>
       <p v-if="state?.Run?.StopReason">{{ guardStop(state.Run) }}</p>
       <p v-if="!state?.Run">{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
-      <button v-if="state?.Run" class="link" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看报告','View report') }}</button>
       <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('尚未配置有效的本机探测目标，历史报告仍可查看。','No valid local diagnostic targets. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
-      <button v-if="state?.Ready" :disabled="pending" class="link" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
     </template>
-    <button v-if="state?.Run" class="link" :aria-expanded="showHistory" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
+    <div v-if="state?.Run || state?.Ready" class="health-full-actions">
+      <button v-if="state?.Run && !active" class="link" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看报告','View report') }}</button>
+      <button v-if="state?.Ready && !active" :disabled="pending" class="link health-full-start" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
+      <button v-if="state?.Run" class="link" :aria-expanded="showHistory" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
+    </div>
     <div v-if="showHistory" class="health-full-history">
       <label>{{ t('时间范围','History window') }}
         <select v-model.number="days"><option :value="7">{{ t('近 7 天','Last 7 days') }}</option><option :value="30">{{ t('近 30 天','Last 30 days') }}</option></select>
@@ -241,8 +244,10 @@ onUnmounted(()=>{
     </div>
     <div v-if="expanded && selectedReport" class="health-full-report">
       <p>{{ t('报告时间','Report time') }} · {{ stamp(selectedReport.Ended || selectedReport.Started) }}</p>
-      <button v-if="report?.length" class="link" @click="previewImage">{{ t('预览脱敏长图','Preview redacted image') }}</button>
-      <button v-if="report?.length" class="link" @click="exportReport">{{ t('保存脱敏 JSON','Save redacted JSON') }}</button>
+      <div v-if="report?.length" class="health-full-actions">
+        <button class="link" @click="previewImage">{{ t('预览脱敏长图','Preview redacted image') }}</button>
+        <button class="link" @click="exportReport">{{ t('保存脱敏 JSON','Save redacted JSON') }}</button>
+      </div>
       <details v-if="reportChange">
         <summary>{{ t('与可比较的上次记录对照','Compare with prior matching run') }}</summary>
         <p v-if="!reportChange.Available">{{ diffReason(reportChange.Reason) }}</p>
@@ -277,7 +282,9 @@ onUnmounted(()=>{
             <template v-if="row.Route">
               <strong>{{ regionName(row.Route.Province) }} · {{ carrierName(row.Route.Carrier) }} · {{ row.Route.Protocol.toUpperCase() }}</strong>
               <span>{{ routeStatus(row.Route.Status) }} · {{ row.Route.Visible }} {{ t('可见跳','visible hops') }}</span>
-              <small v-if="row.Route.ConflictingEvidence">{{ t('证据冲突，未归类线路','Conflicting evidence; route not classified') }}</small>
+              <small v-if="row.Route.Quality" class="health-full-line">{{ t('算法推断','Inferred') }} · {{ routeQualityText(row.Route.Quality) }}</small>
+              <small v-else-if="row.Route.Hops?.length && row.Route.Status!=='endpoint-only'">{{ t('此记录未保存线路判定','This report did not save a route classification') }}</small>
+              <small v-if="row.Route.ConflictingEvidence">{{ t('逐跳证据有冲突，不能视为已核实线路','Conflicting hop evidence; route not verified') }}</small>
               <small v-else>{{ t('接入网','Access') }} {{ row.Route.Access || t('未确认','Unconfirmed') }} → {{ t('骨干迹象','Backbone evidence') }} {{ row.Route.Backbone==='CN2 clues' ? t('CN2 迹象','CN2 clues') : (row.Route.Backbone || t('未确认','Unconfirmed')) }} · {{ row.Route.EntranceVerified ? t('入境位置经证据核对','Ingress verified by evidence') : t('入境位置未确认','Ingress unconfirmed') }}</small>
               <small v-if="row.Route.AS?.length">{{ row.Route.AS.map(as=>'AS'+as).join(' → ') }}</small>
               <details v-if="row.Route.Hops?.length">
@@ -314,6 +321,10 @@ onUnmounted(()=>{
 .health-full progress { width: 100%; max-width: 24rem }
 .health-full-confirm { width: min(calc(100% - 2rem), 24rem); color: inherit }
 .health-full button { min-height: 2.75rem }
+.health-full-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin:.6rem 0; align-items:stretch }
+.health-full-actions .link { min-width:0; max-width:100%; padding:.45rem .8rem; border:1px solid var(--line); border-radius:.65rem; background:var(--bg); text-align:center }
+.health-full-actions .health-full-start { border-color:var(--accent) }
+
 .health-full-image { width:min(calc(100% - 2rem), 38rem); max-height:85dvh }
 .health-full-image-scroll { max-height:52dvh; overflow:auto }
 .health-full-image canvas { display:block; width:100%; height:auto }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { t } from './measure'
+import { routeQualityText } from './route-quality'
 import { tr, language, changeLanguage, eventText } from './language'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { demo, api, stamp, val, type Route } from './client'
@@ -13,7 +14,7 @@ const recent = computed(() =>
   ),
 )
 function shortPath(r: Route) {
-  if(r.Quality) return r.Quality.Transit+' → '+(r.Quality.Raw || r.Quality.Line)
+  if(r.Quality) return routeQualityText(r.Quality)
   if(r.Details?.International && r.Details.Access) return (r.Details.International==='CN2 clues'?t('CN2 特征','CN2 clues'):r.Details.International)+' → '+r.Details.Access
   if (r.Segment) {
     const tail = r.Tail?.split(' ')[0]
