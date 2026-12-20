@@ -540,6 +540,7 @@ func main() {
 	file := flag.String("config", "", "local config JSON")
 	full := flag.String("full-health-policy", "", "optional local operator approval policy")
 	fullCheck := flag.Bool("validate-full-health", false, "verify a local full-check policy without probing targets")
+	retryInternational := flag.String("retry-international", "", "retry a wholly unsuccessful international stage of a saved isolated run (local operator)")
 	db := flag.String("db", "vpslens.db", "SQLite path")
 	port := flag.Int("port", 18765, "loopback port")
 	flag.Parse()
@@ -583,6 +584,12 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if *retryInternational != "" {
+		if e := v65RetryInternational(ctx, c.fullHealthPolicy, *db, *retryInternational, os.Stdout); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
 	if e := run(ctx, c, *db, *port); e != nil {
 		log.Fatal(e)
 	}

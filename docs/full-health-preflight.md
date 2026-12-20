@@ -92,3 +92,13 @@ An expired or removed measurement approval blocks new tests and does not
 discard existing reports or block the ordinary panel. After an interrupted
 process, readback preserves the last recorded progress and does not replay a
 bandwidth test automatically.
+
+A local **isolated copy**, with its test service stopped, can use
+`-retry-international <saved-run-id> -db /absolute/isolated.db` and a new
+explicitly approved companion policy to retry a recorded international stage
+where every slot was attempted but none passed. It refuses a running test,
+an altered inventory or a reused receipt, and makes no attempts for latency,
+route, packet or mainland stages. The local JSON output is separate from the
+original report. A mixed success/failure report does not use this retry:
+older reports do not retain enough private ordering information to identify
+only the failed peers after reordering.

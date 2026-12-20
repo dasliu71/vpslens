@@ -192,9 +192,7 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 		return history, nil
 	}
 	receipt := v65ReceiptKey(cfg.Approval)
-	return &v65Panel{store: st, worker: &v65JobWorker{store: st, receipt: receipt, measurementScope: v65LocalMeterScope(), fingerprint: v65PlanFingerprint(cfg.Approval.PriorityProvince, workflow.plan.Targets,
-		[]string{"IPv4", "tcp-connect-20x75ms", workflow.routeRevision, "iperf3:" + cfg.IPerfVersion, "domestic-optional:" + strconv.FormatBool(cfg.Approval.DomesticOptional),
-			strconv.FormatUint(cfg.MinSampleBytes, 10), strconv.FormatUint(cfg.MaxLegPayload, 10), strconv.Itoa(int(cfg.MinSeconds)), strconv.Itoa(int(cfg.TimeoutSeconds))})}, lifetime: ctx, budget: cfg.Approval.BidirectionalLimit,
+	return &v65Panel{store: st, worker: &v65JobWorker{store: st, receipt: receipt, measurementScope: v65LocalMeterScope(), fingerprint: v65LiveFingerprint(cfg, workflow)}, lifetime: ctx, budget: cfg.Approval.BidirectionalLimit,
 		checkReady: func() bool { return cfg.Approval.valid(time.Now()) && st.receiptUnused(receipt) },
 		prepare: func() ([5]v65JobStage, error) {
 			var no [5]v65JobStage
@@ -212,6 +210,12 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 			return workflow.prepare()
 		},
 	}, nil
+}
+
+func v65LiveFingerprint(cfg v65LiveConfig, workflow v65Workflow) string {
+	return v65PlanFingerprint(cfg.Approval.PriorityProvince, workflow.plan.Targets,
+		[]string{"IPv4", "tcp-connect-20x75ms", workflow.routeRevision, "iperf3:" + cfg.IPerfVersion, "domestic-optional:" + strconv.FormatBool(cfg.Approval.DomesticOptional),
+			strconv.FormatUint(cfg.MinSampleBytes, 10), strconv.FormatUint(cfg.MaxLegPayload, 10), strconv.Itoa(int(cfg.MinSeconds)), strconv.Itoa(int(cfg.TimeoutSeconds))})
 }
 
 func v65ValidateLocalConfig(ctx context.Context, path string) error {
