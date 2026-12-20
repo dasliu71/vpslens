@@ -7,14 +7,14 @@ import { language } from './language'
 type Run = { ID:string; Started:number; Updated:number; Ended:number; Stage:number; Done:number; Total:number; Bytes:number; State:string }
 type Evidence = {
   Stage:number; Slot:string; Local?:{ MTU:number; Congestion?:string; Queue?:string; TCPReceive?:number[]; TCPSend?:number[]; Packet?:{ Protocol:string; IPv4Bytes:number; ExactEcho:boolean; ExactPortUnreachable?:boolean; Loopback:boolean; Status:string } }
-  Latency?:{ Province:string; Carrier:string; Stats:{ Median?:number|null; P95?:number|null; Valid:number; Attempts:number; FailureRate?:number|null }}
+  Latency?:{ Province:string; Carrier:string; Stats:{ Median?:number|null; P95?:number|null; Valid:number; Attempts:number; Mean?:number|null; Min?:number|null; Max?:number|null; VariationMS?:number|null; FailureRate?:number|null }}
   Route?:{ Province:string; Carrier:string; Protocol:string; Status:string; Reached:boolean; Visible:number; AS?: number[]; Access?:string; Backbone?:string; EntranceVerified?:boolean; ConflictingEvidence?:boolean; Hops?:{ TTL:number; AS?:number; RTTMS?:number }[] }
-  Speed?:{ Carrier?:string; Backup?:boolean; FailureReason?:string; Status:string; ObservedWireBytes:number; WireReliable:boolean; Upload?:{ ReceivedBytes:number; Duration:number; IPerf?:{BackupPortUsed?:boolean} }; Download?:{ ReceivedBytes:number; Duration:number; IPerf?:{BackupPortUsed?:boolean} } }
 }
 type HistoryRow={ID:string; State:string; Started:number; Ended:number; WireBytes:number}
 type Change={Province:string; Carrier:string; MedianMS:number; P95MS:number; FailurePoints:number}
 type Comparison={Available:boolean; Reason:string; Previous?:HistoryRow; Latency?:Change[]}
-type Reply = { Ready:boolean; Unavailable?:string; Budget?:number; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
+type Reply = { Ready:boolean; Unavailable?:string; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
+const demo = __DEMO__
 const emit=defineEmits<{visible:[boolean]}>()
 const state=ref<Reply>()
 const visible=computed(()=>!!(state.value?.Ready || state.value?.Run || state.value?.Unavailable))
@@ -36,9 +36,8 @@ const days=ref(7)
 let sequence=0, historySequence=0
 const filterQuery=()=> '&days='+days.value+'&peak='+(peak.value?'1':'0')
 function ms(n?:number|null){ return n==null ? '–' : n.toFixed(1)+' ms' }
-function rate(s?:{ ReceivedBytes:number; Duration:number; IPerf?:{BackupPortUsed?:boolean} }){
-  return !s || s.Duration<=0 ? '–' : (s.ReceivedBytes*8000/s.Duration).toFixed(1)+' Mbps'
-}
+function percent(n?:number|null){ return n==null ? '–' : n.toFixed(1)+'%' }
+
 function carrierName(value?:string){
   if (value==='telecom') return t('电信','Telecom')
   if (value==='unicom') return t('联通','Unicom')
@@ -59,39 +58,13 @@ function routeStatus(value:string){
     default: return t('无逐跳证据','No visible hop evidence')
   }
 }
-function coverage(stage:number){
-  const ok=report.value?.filter(r=>r.Stage===stage && r.Speed?.Status==='complete' && r.Speed.Upload && r.Speed.Download)??[]
-  if(stage===5)return t('双向有效 ','Bidirectional ')+ok.length+'/8'
-  return ['telecom','unicom','mobile'].map(c=>carrierName(c)+' '+ok.filter(r=>r.Speed?.Carrier===c).length+'/2').join(' · ')
-}
-function speedDetail(s:NonNullable<Evidence['Speed']>){
-  const reason=s.FailureReason
-  const label=reason==='server-busy'?t('服务端繁忙','Server busy'):reason==='connection-reset'?t('连接被重置','Connection reset'):reason==='connect-failed'?t('连接失败','Connection failed'):''
-  return [s.Backup?t('备用站','Backup'):'',s.Upload?.IPerf?.BackupPortUsed||s.Download?.IPerf?.BackupPortUsed?t('备用端口','Backup port'):'',speedStatus(s.Status),label].filter(Boolean).join(' · ')
-}
-function speedStatus(value:string){
-  switch(value){
-    case 'complete':return t('双向有效','Both directions valid')
-    case 'not-approved':return t('站点未获准','Site not approved')
-    case 'site-budget':return t('站点限额停止','Site budget stopped')
-    case 'traffic-budget':return t('总流量接近上限','Total budget stop')
-    case 'traffic-meter-unavailable':return t('流量计不可用','Unreliable traffic meter')
-    case 'timeout':return t('检测超时','Timed out')
-    case 'cancelled':return t('已停止','Stopped')
-    case 'invalid-sample':return t('有效采样不足','Insufficient sample')
-    case 'warmup-failed':return t('预热未完成','Warm-up failed')
-    case 'sample-failed':return t('正式采样未达标','Measurement sample failed')
-    case 'domestic-unavailable':return t('未测：无可用国内站点','Not tested: no available mainland sites')
-    default:return t('测速失败','Measurement failed')
-  }
-}
 async function openReport(id:string){
   const seq=++sequence
   message.value=''
   try{
     const result=await api<Reply>(endpoint+'?report=1&compare=1&id='+encodeURIComponent(id)+filterQuery())
     if(seq!==sequence || result.Run?.ID!==id) return
-    report.value=result.Evidence ?? []
+    report.value=(result.Evidence ?? []).filter(row=>row.Stage>=1 && row.Stage<=3)
     selectedReport.value=result.Run
     reportChange.value=result.Comparison
     expanded.value=true
@@ -164,10 +137,7 @@ async function previewImage(){
     }else if(row.Route){
       const r=row.Route
       s.lines.push(regionName(r.Province)+' · '+carrierName(r.Carrier)+' · '+r.Protocol.toUpperCase()+' · '+routeStatus(r.Status)+' · '+r.Visible+' '+t('跳','hops'))
-    }else if(row.Speed){
-      const r=row.Speed
-      s.lines.push(r.Status==='domestic-unavailable' ? speedStatus(r.Status) :
-        (carrierName(r.Carrier)||t('测速站','Test site'))+' '+row.Slot+' · '+speedDetail(r)+' · ↑ '+rate(r.Upload)+' / ↓ '+rate(r.Download))
+
     }
   }
   try{
@@ -185,8 +155,7 @@ function saveImage(){
 }
 const t=(zh:string,en:string)=>language==='en'?en:zh
 const stages=computed(()=>[
-  t('基础信息','Network information'),t('重点延迟','Regional latency'),t('三网回程','Return routes'),
-  t('国内测速','Domestic throughput'),t('国际互联','International connectivity')
+  t('基础信息','Network information'),t('重点延迟','Regional latency'),t('三网回程','Return routes')
 ])
 const active=computed(()=>state.value?.Run?.State==='running')
 function displayState(value?:string){
@@ -234,18 +203,18 @@ onUnmounted(()=>{
 <template>
   <section v-if="visible" class="card health-full" aria-labelledby="health-full-title">
     <h2 id="health-full-title">{{ t('网络体检','Network check') }}</h2>
+    <small v-if="demo">{{ t('模拟报告，不发起探测。','Simulated report; no probes are sent.') }}</small>
     <div v-if="active && state?.Run" role="status">
-      <p>{{ stages[state.Run.Stage-1] }} · {{ state.Run.Total ? state.Run.Done + '/' + state.Run.Total : t('准备中','Preparing') }}</p>
+      <p>{{ stages[state.Run.Stage-1] || t('旧版体检','Legacy check') }} · {{ state.Run.Total ? state.Run.Done + '/' + state.Run.Total : t('准备中','Preparing') }}</p>
       <progress v-if="state.Run.Total" :value="state.Run.Done" :max="state.Run.Total" />
       <p>{{ t('已用双向流量','Traffic used in both directions') }} {{ (state.Run.Bytes/1e6).toFixed(1) }} MB</p>
-      <p v-if="state.Run.Bytes >= 8e9" role="alert">{{ t('已用双向流量达到 8 GB，系统会预留停止余量。','Combined traffic has reached 8 GB. The check keeps a stop reserve.') }}</p>
       <button :disabled="pending" class="link" @click="action('cancel')">{{ t('停止体检','Stop check') }}</button>
     </div>
     <template v-else>
       <p v-if="state?.Run">{{ stamp(state.Run.Ended || state.Run.Started) }} · {{ stateText }}</p>
       <p v-else>{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
       <button v-if="state?.Run" class="link" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('查看报告','View report') }}</button>
-      <small v-if="state?.Unavailable">{{ state.Unavailable==='daily-budget'?t('最近 24 小时剩余额度不足，额度恢复后可再次体检。','Not enough allowance in the rolling 24-hour window. Try after earlier checks expire.') : state.Unavailable==='approval-unavailable' ? t('没有有效的本机体检审批，历史报告仍可查看。','No valid local approval. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
+      <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('尚未配置有效的本机探测目标，历史报告仍可查看。','No valid local diagnostic targets. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
       <button v-if="state?.Ready" :disabled="pending" class="link" @click="confirm?.showModal()">{{ t('开始完整体检','Start full check') }}</button>
     </template>
     <button v-if="state?.Run" class="link" :aria-expanded="showHistory" @click="toggleHistory">{{ t('体检历史','Check history') }}</button>
@@ -277,7 +246,7 @@ onUnmounted(()=>{
       </details>
       <p v-if="!report?.length">{{ t('这次没有可展示的测量记录。','No measurement records are available for this check.') }}</p>
       <details v-for="(title,index) in stages" v-show="report?.some(row=>row.Stage===index+1)" :key="title">
-        <summary>{{ title }}<small v-if="index===3 || index===4"> · {{ coverage(index+1) }}</small></summary>
+        <summary>{{ title }}</summary>
         <ul>
           <li v-for="row in report?.filter(entry=>entry.Stage===index+1)" :key="row.Slot">
             <template v-if="row.Local">
@@ -293,6 +262,7 @@ onUnmounted(()=>{
             <template v-if="row.Latency">
               <strong>{{ regionName(row.Latency.Province) }} · {{ carrierName(row.Latency.Carrier) }}</strong>
               <span>{{ ms(row.Latency.Stats.Median) }} · P95 {{ ms(row.Latency.Stats.P95) }} · {{ row.Latency.Stats.Valid }}/{{ row.Latency.Stats.Attempts }}</span>
+              <small>{{ t('均值','Mean') }} {{ ms(row.Latency.Stats.Mean) }} · {{ t('极值','Min/max') }} {{ ms(row.Latency.Stats.Min) }} / {{ ms(row.Latency.Stats.Max) }} · {{ t('波动','Variation') }} {{ ms(row.Latency.Stats.VariationMS) }} · {{ t('失败率','Failure rate') }} {{ percent(row.Latency.Stats.FailureRate) }}</small>
             </template>
             <template v-if="row.Route">
               <strong>{{ regionName(row.Route.Province) }} · {{ carrierName(row.Route.Carrier) }} · {{ row.Route.Protocol.toUpperCase() }}</strong>
@@ -306,12 +276,6 @@ onUnmounted(()=>{
                   TTL {{ hop.TTL }} · {{ hop.AS ? 'AS'+hop.AS : t('AS 未确认','AS unconfirmed') }} · {{ ms(hop.RTTMS) }}
                 </li></ul>
               </details>
-            </template>
-            <template v-if="row.Speed?.Status==='domestic-unavailable'"><strong>{{ speedStatus(row.Speed.Status) }}</strong></template>
-            <template v-else-if="row.Speed">
-              <strong>{{ carrierName(row.Speed.Carrier) || t('测速站','Test site') }} {{ row.Slot }}</strong>
-              <span>{{ t('上传','Upload') }} {{ rate(row.Speed.Upload) }} · {{ t('下载','Download') }} {{ rate(row.Speed.Download) }}</span>
-              <small>{{ speedDetail(row.Speed) }}<template v-if="row.Speed.WireReliable"> · {{ t('接口双向差值','Interface delta') }} {{ (row.Speed.ObservedWireBytes/1e6).toFixed(2) }} MB</template></small>
             </template>
           </li>
         </ul>
@@ -328,7 +292,6 @@ onUnmounted(()=>{
     <dialog ref="confirm" class="health-full-confirm">
       <h3>{{ t('开始完整体检？','Start a full check?') }}</h3>
       <p>{{ t('将访问获准外部端点，可消耗流量并短时影响代理。关闭页面不会中止，回来可查看进度或停止。','This contacts approved external endpoints, uses data and may briefly affect proxy performance. Closing the page will not stop the check.') }}</p>
-      <p v-if="state?.Budget">{{ t('本次双向预算','Bidirectional budget') }}: {{ (state.Budget/1e9).toFixed(2) }} GB</p>
       <button type="button" class="link" @click="confirm?.close()">{{ t('返回','Back') }}</button>
       <button type="button" class="link" @click="action('start')">{{ t('确认开始','Confirm') }}</button>
     </dialog>

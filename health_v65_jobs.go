@@ -35,7 +35,7 @@ type v65JobStore struct{ db *sql.DB }
 var errV65Stale = errors.New("full check progress is stale")
 
 func (s v65JobStore) initialize() error {
-	_, err := s.db.Exec(v65JobTable + v65EvidenceTable + v65HistoryTables + v65PairTable + v65Reservations)
+	_, err := s.db.Exec(v65JobTable + v65EvidenceTable + v65HistoryTables + v65PairTable)
 	return err
 }
 
@@ -44,7 +44,7 @@ func (s v65JobStore) start(id string, at time.Time) (bool, error) {
 }
 
 func (s v65JobStore) setProgress(previous v65Job, stage, done, total int, used uint64, at time.Time) error {
-	if previous.State != "running" || stage < previous.Stage || stage > previous.Stage+1 || stage > 5 || stage < 1 ||
+	if previous.State != "running" || stage < previous.Stage || stage > previous.Stage+1 || stage > 3 || stage < 1 ||
 		done < 0 || total < done || total > 512 || used < previous.Bytes || used > v65TrialMax ||
 		stage == previous.Stage && (done < previous.Done || previous.Total != 0 && total != previous.Total) {
 		return errors.New("invalid full check progress")
@@ -58,7 +58,7 @@ func (s v65JobStore) setProgress(previous v65Job, stage, done, total int, used u
 func (s v65JobStore) finish(previous v65Job, state string, at time.Time) error {
 	switch state {
 	case "complete":
-		if previous.Stage != 5 || previous.Total == 0 || previous.Done != previous.Total {
+		if previous.Stage != 3 || previous.Total == 0 || previous.Done != previous.Total {
 			return errors.New("completed full check requires finished final stage")
 		}
 	case "partial", "failed", "cancelled", "interrupted":
@@ -98,7 +98,7 @@ func (s v65JobStore) read(id string) (v65Job, error) {
 }
 
 // Only invoke on process start, before starting a worker. Restart recovery
-// keeps the last durable progress and never silently restarts a bandwidth test.
+// keeps the last durable progress and never silently restarts a diagnostic.
 func (s v65JobStore) recover(at time.Time) error {
 	_, err := s.db.Exec(`UPDATE health_full_runs SET state='interrupted',updated=max(updated,?),ended=max(updated,?),rev=rev+1 WHERE state='running'`, at.Unix(), at.Unix())
 	return err

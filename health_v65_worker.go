@@ -36,10 +36,9 @@ type v65JobStage struct {
 }
 
 type v65JobWorker struct {
-	manual           v65ManualBudget
-	store            v65JobStore
-	fingerprint      string
-	receipt          string
+	store       v65JobStore
+	fingerprint string
+
 	measurementScope string
 	admit            func() (func(), error)
 	mu               sync.Mutex
@@ -49,10 +48,10 @@ type v65JobWorker struct {
 	done             chan struct{}
 }
 
-func (w *v65JobWorker) start(lifetime context.Context, id string, stages [5]v65JobStage) (bool, error) {
+func (w *v65JobWorker) start(lifetime context.Context, id string, stages [3]v65JobStage) (bool, error) {
 	return w.startInBatch(lifetime, id, "", stages)
 }
-func (w *v65JobWorker) startInBatch(lifetime context.Context, id, batch string, stages [5]v65JobStage) (bool, error) {
+func (w *v65JobWorker) startInBatch(lifetime context.Context, id, batch string, stages [3]v65JobStage) (bool, error) {
 	if lifetime == nil || lifetime.Err() != nil {
 		return false, errors.New("invalid health worker lifetime")
 	}
@@ -74,7 +73,7 @@ func (w *v65JobWorker) startInBatch(lifetime context.Context, id, batch string, 
 			return false, e
 		}
 	}
-	started, err := w.store.startReserved(id, w.fingerprint, w.receipt, batch, time.Now(), w.manual)
+	started, err := w.store.startWithBatch(id, w.fingerprint, batch, time.Now())
 	if err != nil || !started {
 		release()
 		return started, err
@@ -124,7 +123,7 @@ func (w *v65JobWorker) shutdown(ctx context.Context) error {
 	}
 }
 
-func (w *v65JobWorker) run(ctx context.Context, id string, stages [5]v65JobStage) {
+func (w *v65JobWorker) run(ctx context.Context, id string, stages [3]v65JobStage) {
 	job, e := w.store.read(id)
 	if e != nil {
 		return

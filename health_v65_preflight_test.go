@@ -9,7 +9,7 @@ import (
 
 func TestV65PreflightEmptyNeverPasses(t *testing.T) {
 	p := v65Plan{Budget: v65TrialMax}
-	if n := len(p.readiness("JX")); n != 35 {
+	if n := len(p.readiness("JX")); n != 31 {
 		t.Fatal(n, p.readiness("JX"))
 	}
 }

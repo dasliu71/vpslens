@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -67,7 +66,6 @@ type v65Evidence struct {
 	Slot    string
 	Latency *v65PublicLatency `json:",omitempty"`
 	Route   *v65PublicRoute   `json:",omitempty"`
-	Speed   *v65PublicSpeed   `json:",omitempty"`
 }
 
 type v65PublicLatency struct {
@@ -90,16 +88,6 @@ type v65PublicRoute struct {
 	Reached                               bool
 	Visible                               int
 	AS                                    []uint32
-}
-
-type v65PublicSpeed struct {
-	Backup            bool `json:",omitempty"`
-	ObservedWireBytes uint64
-	WireReliable      bool
-	Carrier           string             `json:",omitempty"`
-	Upload, Download  *v65TransferSample `json:",omitempty"`
-	Status            string
-	FailureReason     string `json:",omitempty"`
 }
 
 func (s v65JobStore) saveEvidence(job v65Job, entry v65Evidence) error {
@@ -205,19 +193,4 @@ func v65SafeRoute(row v65RouteResult) (v65Evidence, error) {
 		}
 	}
 	return v65Evidence{Stage: 3, Slot: row.Province + "/" + row.Carrier + "/" + row.Protocol, Route: &clean}, nil
-}
-
-func v65SafeThroughput(stage, ordinal int, carrier string, r v65ThroughputResult) (v65Evidence, error) {
-	if stage != 4 && stage != 5 || ordinal < 1 || ordinal > 12 || stage == 4 && ordinal > 10 ||
-		stage == 4 && !slices.Contains(healthCarriers, carrier) || stage == 5 && carrier != "" ||
-		!slices.Contains([]string{"complete", "not-approved", "traffic-meter-unavailable", "cancelled", "traffic-budget", "site-budget", "timeout", "warmup-failed", "sample-failed", "measurement-failed", "invalid-sample"}, r.Status) {
-		return v65Evidence{}, errors.New("invalid throughput evidence")
-	}
-	reason := r.FailureReason
-	if r.Status != "warmup-failed" && r.Status != "sample-failed" || !slices.Contains([]string{
-		"server-busy", "connection-reset", "connect-failed", "tool-reported-error", "result-metadata-mismatch", "sample-counters-invalid", "result-json-invalid", "tool-result-unavailable",
-	}, reason) {
-		reason = ""
-	}
-	return v65Evidence{Stage: stage, Slot: fmt.Sprintf("%02d", ordinal), Speed: &v65PublicSpeed{Carrier: carrier, Upload: r.Upload, Download: r.Download, Status: r.Status, FailureReason: reason, ObservedWireBytes: r.ObservedWireBytes, WireReliable: r.WireReliable}}, nil
 }

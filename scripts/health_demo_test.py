@@ -12,7 +12,12 @@ with sync_playwright() as p:
             external = []
             page.on("request", lambda r: external.append(r.url) if r.url.startswith(("http://", "https://")) else None)
             page.goto(source + "#single")
-            page.get_by_role("button", name="网络质量体检 · 查看报告或选择项目 ›").click()
+            card = page.locator(".health-full")
+            card.get_by_text("模拟报告，不发起探测。").wait_for()
+            assert not card.get_by_role("button", name="开始完整体检").count()
+            card.get_by_role("button", name="查看报告").click()
+            card.get_by_text("三网回程", exact=True).wait_for()
+            page.goto(source + "#health")
             page.get_by_role("heading", name="网络体检").wait_for()
             assert page.locator("tbody tr").count() == 31
             assert page.locator("tbody td").count() == 93
@@ -23,7 +28,7 @@ with sync_playwright() as p:
             page.locator("tbody button").first.click()
             assert page.get_by_role("button", name="关闭详情").is_visible()
             page.get_by_role("button", name="‹ 返回").click()
-            page.get_by_role("button", name="网络质量体检 · 查看报告或选择项目 ›").wait_for()
+            page.locator(".health-full").get_by_text("模拟报告，不发起探测。").wait_for()
             assert not external, external
             page.close()
     for width in (320, 390, 1024):

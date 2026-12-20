@@ -61,7 +61,7 @@ func newV65NextTraceRunner(cfg v65NextTraceInstall, targets []v65Target, priorit
 	// Reuse the established finite ELF verifier and process limiter.
 	// Its version string is not consulted by invoke; NextTrace provenance is
 	// the independently verified digest at the exact source commit above.
-	executable := &v65IPerfTool{path: cfg.Path, digest: data}
+	executable := &v65ProbeExecutable{path: cfg.Path, digest: data}
 	if executable.verify() != nil {
 		return nil, errV65TraceFile
 	}

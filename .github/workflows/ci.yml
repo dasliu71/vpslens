@@ -59,6 +59,7 @@ jobs:
           bash scripts/package.sh
           tar -tzf "out/vpslens-$(./vpslens version)-linux-$(go env GOARCH).tar.gz" > out/package-list.txt
           grep -Fx ./docs/network-health.md out/package-list.txt
+          grep -Fx ./docs/full-health-preflight.md out/package-list.txt
           grep -Fx ./docs/health-catalog.example.json out/package-list.txt
       - name: Exercise dashboard and offline demo
         if: matrix.arch == 'amd64'
@@ -71,6 +72,7 @@ jobs:
           out/venv/bin/python scripts/demo_test.py
           out/venv/bin/python scripts/health_browser_test.py
           out/venv/bin/python scripts/health_demo_test.py
+          out/venv/bin/python scripts/full_health_ui_test.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}

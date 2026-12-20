@@ -33,7 +33,7 @@ func TestV65FullAPICommitsProgressAfterClientDisconnect(t *testing.T) {
 	worker := &v65JobWorker{store: store}
 	defer worker.shutdown(context.Background())
 	progress := make(chan struct{})
-	var stages [5]v65JobStage
+	var stages [3]v65JobStage
 	for i := range stages {
 		stages[i] = v65JobStage{Run: func(_ context.Context, p v65JobProgress, _ v65SaveEvidence) error { return p(1, 1, 128) }}
 	}
@@ -73,7 +73,7 @@ func TestV65FullAPICommitsProgressAfterClientDisconnect(t *testing.T) {
 	if out := request(bg, "POST", path, start, true); out.Code != 503 {
 		t.Fatalf("not-configured start status: %d", out.Code)
 	}
-	s.fullHealth = &v65Panel{store: store, worker: worker, lifetime: bg, budget: v65TrialMax, checkReady: func() bool { return true }, prepare: func() ([5]v65JobStage, error) { return stages, nil }}
+	s.fullHealth = &v65Panel{store: store, worker: worker, lifetime: bg, budget: v65TrialMax, checkReady: func() bool { return true }, prepare: func() ([3]v65JobStage, error) { return stages, nil }}
 	if out := request(bg, "POST", path, `{"Action":"start","ID":"`+id+`","Confirm":true,"Destination":"anything"}`, true); out.Code != 400 {
 		t.Fatalf("accepted unsupported request: %d", out.Code)
 	}
@@ -112,7 +112,6 @@ func TestV65FullAPICommitsProgressAfterClientDisconnect(t *testing.T) {
 			t.Fatal("cancel timeout")
 		}
 	}
-	worker.manual = v65ManualBudget{1000, 2000}
 	stages[1].Run = stages[0].Run
 	for _, next := range []string{"synthetic-second-01", "synthetic-third-002"} {
 		body := strings.Replace(start, id, next, 1)
@@ -139,7 +138,7 @@ func TestV65FullAPICommitsProgressAfterClientDisconnect(t *testing.T) {
 		}
 	}
 	var count int
-	if err := db.QueryRow("SELECT count(*) FROM health_full_reservations").Scan(&count); err != nil || count != 2 {
+	if err := db.QueryRow("SELECT count(*) FROM health_full_runs").Scan(&count); err != nil || count != 3 {
 		t.Fatalf("duplicate runs: %d", count)
 	}
 }

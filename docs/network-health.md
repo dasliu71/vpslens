@@ -1,6 +1,10 @@
 # Network health / 网络体检
 
-## 6.4.1
+## 6.5.0
+
+[Full network check configuration / 完整体检配置](full-health-preflight.md). No throughput tests.
+
+## Earlier release notes / 旧版说明
 
 Device testing and its HTTP routes have been retired. Existing local speed records stay in the database for rollback. The server keeps up to 100 reports per node for 90 days. Manual UDP observations for configured return targets enter the normal trace history, even when their report is deleted. History reuse requires a matching target fingerprint, address family, method and observation within 15 minutes. No match is unmeasured. An unconfirmed endpoint is counted separately.
 
@@ -14,10 +18,10 @@ A contiguous run of near-source AS4134 hops at 5 ms or less each followed by two
 
 - With no populated local catalog, choose National, TCP and opt in to the [Zstatic directory](https://www.zstaticcdn.com/) for personal connectivity checks. The server resolves 93 region/carrier labels, filters nonpublic addresses and incompatible country or carrier data, then drops duplicates. Regional labels are approximate. Each admitted endpoint gets ten TCP connection attempts, not a 1400-byte payload test. A median requires a majority of successes. The local configured catalog and agents continue using five attempts.
 - Four-region mode checks TCP port 80 and UDP independently for eligible targets in Beijing, Shanghai, Guangdong and a fourth region. Missing replies stay missing. TCP TTL error visibility depends on kernel support. No raw socket privileges are required. UDP uses the existing diagnostic port. Each run is limited to 14 minutes. The schedule for ordinary routes stays unchanged.
-- No configured HealthServices means optional public lookups via ipify, RIPEstat and Google STUN. RIPE neighbours are observed adjacency, not confirmed paid upstreams. STUN compares mapped addresses and does not classify NAT type. Public HTTPS transfer candidates follow [LibreSpeed](https://github.com/librespeed/speedtest/blob/master/server-list.json) or the NJU station manifest. They can be unavailable. Choose only endpoints you are allowed to use. Three sites maximum, 4 MiB inbound plus 1 MiB outbound per site excluding overhead. A successful public upload checks HTTP status and body consumption, not a byte receipt. No telemetry submission. Requests reveal the VPS source IP to the respective service.
+- No configured HealthServices means optional public lookups via ipify, RIPEstat and Google STUN. RIPE neighbours are observed adjacency, not confirmed paid upstreams. STUN compares mapped addresses and does not classify NAT type. No telemetry submission. Requests reveal the VPS source IP to the respective service.
 - Reports can be exported from the redaction preview. HTML, TXT and PNG contain summaries. JSON has sample data. Review before sharing.
 
-空目录时可在全国模式勾选公开目标。目录标注地区，实际覆盖以通过 DNS、地址、运营商及去重检查的数量为准。公开目录每格十次 TCP 建连，不代表大包测试。四地模式的 TCP 和 UDP 分别探测，部分内核可能不返回 TCP 中间跳信息。公网查询会向服务方暴露 VPS 出口地址。公开测速最多三站，每站双向合计 5 MiB，另计协议开销。只使用获准站点。测速结果仅代表短时 HTTPS 吞吐，无法确认专线、商业等级或端口峰值。
+空目录时可在全国模式勾选公开目标。目录标注地区，实际覆盖以通过 DNS、地址、运营商及去重检查的数量为准。公开目录每格十次 TCP 建连，不代表大包测试。四地模式的 TCP 和 UDP 分别探测，部分内核可能不返回 TCP 中间跳信息。公网查询会向服务方暴露 VPS 出口地址。
 
 ### Route labels / 线路标签
 
@@ -37,9 +41,9 @@ Copy the `HealthCatalog` object from [config.example.json](../config.example.jso
 
 ## External options / 外部服务
 
-No external lookup or bandwidth transfer starts automatically. A configured provider can see the VPS source address. An HTTPS provider is pinned to an operator-approved public address and the original TLS host; no redirects or proxies. Egress endpoint returns plain IP text; the optional BGP endpoint uses RIPEstat network-info response format and receives the egress address. STUN reports only that an observed mapping was returned, not a proven NAT type. Bandwidth endpoints must return 4 MiB of data and acknowledge the 1 MiB upload with a plain decimal byte receipt. At most three, with an explicit per-run checkbox. App bytes are charged to the same hourly budget as the existing speed test; packet overhead is accounted for at the interface.
+No bandwidth transfers are performed. Optional external queries may see the VPS source address.
 
-选填 `HealthServices`，默认不查询，不测速。HTTPS 端点固定公网地址并正常校验服务器证书；STUN 单次结果不能判定 NAT 类型。带宽应用层预算最多 15 MiB，额外响应校验与协议开销另计。没有合格并获准的端点时不启用。
+选填 `HealthServices`，外部查询默认不执行。HTTPS 使用运营方核实的固定公网地址及证书校验；单次 STUN 不能判定 NAT 类型。
 
 ## Data, privacy and migration / 数据、隐私与迁移
 
@@ -49,7 +53,7 @@ Health tables are additive and separate from monitoring history. No saved creden
 
 ## Agents / 多机
 
-Set `EnableHealthAgent: true` only on nodes that should accept health jobs, and use the same approved catalog on hub and agent. The agent checks the target set locally before measuring. It polls the existing HTTPS hub, with no inbound port or remote command. Older agents continue monitoring and are shown as unavailable for health runs. Agent jobs support national/custom latency; optional egress, routes and bandwidth are hub-only in this version.
+Set `EnableHealthAgent: true` only on nodes that should accept health jobs, and use the same approved catalog on hub and agent. The agent checks the target set locally before measuring. It polls the existing HTTPS hub, with no inbound port or remote command. Older agents continue monitoring and are shown as unavailable for health runs. Agent jobs support national/custom latency; optional egress and routes are hub-only in this version.
 
 只有需要参加体检的 Agent 才设置 `EnableHealthAgent: true`，并与面板配置相同的获准目标目录。Agent 从现有 HTTPS 面板主动领取，核对本机目录，不新增监听端口。旧 Agent 的日常监控不变。当前候选分支的 Agent 支持全国和自定义延迟，回程及外部适配器仅面板本机启用。
 

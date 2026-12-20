@@ -1,12 +1,13 @@
 package main
 
 import (
-	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
 	"time"
 )
+
+const v65DiagnosticLimit uint64 = 64 << 20
 
 const v65TrialMax uint64 = 10_000_000_000
 const v65TrialWarn uint64 = 8_000_000_000
@@ -42,14 +43,6 @@ type v65Plan struct {
 	Targets                []v65Target
 	QuotaRemaining, Budget uint64
 	CounterVerified        bool
-	DomesticOptional       bool
-}
-
-func (t v65Target) bandwidthApproved() bool {
-	return (t.Kind == "domestic" && slices.Contains(healthCarriers, t.Carrier) || t.Kind == "international") &&
-		strings.TrimSpace(t.ID) != "" && t.Address.Is4() && publicIP(t.Address) && t.Port != 0 &&
-		strings.TrimSpace(t.OperatorEvidence) != "" && strings.TrimSpace(t.PermissionEvidence) != "" &&
-		!t.CheckedAt.IsZero() && slices.Contains(t.Protocols, "upload") && slices.Contains(t.Protocols, "download")
 }
 
 func (p v65Plan) readiness(priority string) []string {
@@ -63,8 +56,6 @@ func (p v65Plan) readiness(priority string) []string {
 	}
 	slots := map[string]bool{}
 	seenID, seenAddr := map[string]bool{}, map[string]bool{}
-	domestic := map[string]int{}
-	offshore := 0
 	for _, t := range p.Targets {
 		// A private inventory can contain approved entries for multiple
 		// possible priority regions; extras are never dialed by this plan.
@@ -94,20 +85,6 @@ func (p v65Plan) readiness(priority string) []string {
 				continue
 			}
 			slots[t.Kind+"/"+t.Province+"/"+t.Carrier] = true
-		case "domestic", "international":
-			if !slices.Contains(t.Protocols, "upload") || !slices.Contains(t.Protocols, "download") {
-				gaps = append(gaps, "missing bidirectional permission: "+id)
-				continue
-			}
-			if t.Kind == "domestic" {
-				if !slices.Contains(healthCarriers, t.Carrier) {
-					gaps = append(gaps, "unverified domestic operator: "+id)
-					continue
-				}
-				domestic[t.Carrier]++
-			} else {
-				offshore++
-			}
 		default:
 			gaps = append(gaps, "unknown target kind: "+id)
 		}
@@ -123,12 +100,6 @@ func (p v65Plan) readiness(priority string) []string {
 				gaps = append(gaps, "missing route: "+p+"/"+carrier)
 			}
 		}
-		if n := domestic[carrier]; n < 2 && !p.DomesticOptional {
-			gaps = append(gaps, fmt.Sprintf("domestic %s: %d/2 verified", carrier, n))
-		}
-	}
-	if offshore < 8 {
-		gaps = append(gaps, fmt.Sprintf("international: %d/8 verified", offshore))
 	}
 	return gaps
 }

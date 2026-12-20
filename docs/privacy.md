@@ -26,6 +26,6 @@ Minutes persist for 90 days, hours for two years and daily aggregates indefinite
 
 ## Manual network health / 手动网络体检
 
-Health checks run only on demand. Approved targets and enabled external services can see the VPS source address. External lookups and bandwidth are off by default. Local health tables keep at most 30 recent reports per node and hold results apart from historical monitoring. Export removes aliases, addresses and hop details; review the export before sharing.
+Health checks run only on demand. Approved targets and enabled external services can see the VPS source address. External lookups are off by default. There are no bandwidth tests. Local health tables keep at most 30 recent reports per node and hold results apart from historical monitoring. Export removes aliases, addresses and hop details; review the export before sharing.
 
 体检仅手动发起。获准目标和手动启用的外部服务可看到 VPS 出口地址。默认不查询外部服务或测带宽。体检报告与日常采样独立，导出时移除目标别名、地址和跳点。

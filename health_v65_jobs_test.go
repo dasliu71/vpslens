@@ -80,7 +80,7 @@ func TestV65WorkerPersistsAndStopsIndependentlyOfClient(t *testing.T) {
 	}
 	defer w.shutdown(context.Background())
 	stageReady := make(chan struct{})
-	var stages [5]v65JobStage
+	var stages [3]v65JobStage
 	for i := range stages {
 		stages[i] = v65JobStage{Run: func(_ context.Context, p v65JobProgress, _ v65SaveEvidence) error { return p(1, 1, 64) }}
 	}
@@ -134,7 +134,7 @@ func TestV65WorkerAttemptsLaterStagesAfterPartialMeasurement(t *testing.T) {
 	if ok, e := s.start(id, time.Now()); e != nil || !ok {
 		t.Fatalf("start: %v, %v", ok, e)
 	}
-	var stages [5]v65JobStage
+	var stages [3]v65JobStage
 	var stageCalls []int
 	for i := range stages {
 		stages[i] = v65JobStage{Run: func(_ context.Context, p v65JobProgress, _ v65SaveEvidence) error {
@@ -150,7 +150,7 @@ func TestV65WorkerAttemptsLaterStagesAfterPartialMeasurement(t *testing.T) {
 	}
 	w.run(context.Background(), id, stages)
 	run, e := s.read(id)
-	if e != nil || run.State != "partial" || run.Stage != 5 || run.Done != 1 || len(stageCalls) != 5 {
+	if e != nil || run.State != "partial" || run.Stage != 3 || run.Done != 1 || len(stageCalls) != 3 {
 		t.Fatalf("later checks did not run or acceptance overstated: %+v, %v, %v", run, stageCalls, e)
 	}
 }

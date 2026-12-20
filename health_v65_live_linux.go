@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,15 +21,10 @@ import (
 )
 
 type v65LiveConfig struct {
-	RetryContinuation                                        *v65RetryContinuation `json:",omitempty"`
-	Entrances                                                []EntranceRecord
-	Approval                                                 v65Approval
-	RouteTool                                                v65NextTraceInstall
-	RouteEngine                                              string
-	IPerfPath, IPerfSHA256, IPerfVersion, IPerfProvenanceURL string
-	Bandwidth                                                []v65IPerfSite
-	MinSampleBytes, MaxLegPayload                            uint64
-	MinSeconds, TimeoutSeconds                               uint16
+	Entrances   []EntranceRecord
+	Approval    v65Approval
+	RouteTool   v65NextTraceInstall
+	RouteEngine string
 }
 
 func v65OpenLiveConfig(path string) (v65LiveConfig, error) {
@@ -49,7 +43,7 @@ func v65OpenLiveConfig(path string) (v65LiveConfig, error) {
 		return out, errV65Approval
 	}
 	l := &io.LimitedReader{R: f, N: v65ApprovalLimit + 1}
-	if decode(l, &out) != nil || l.N <= 0 || !out.Approval.valid(time.Now()) || !v65EvidenceReference(out.IPerfProvenanceURL) {
+	if decode(l, &out) != nil || l.N <= 0 || !out.Approval.valid(time.Now()) {
 		return v65LiveConfig{}, errV65Approval
 	}
 	return out, nil
@@ -139,25 +133,9 @@ func v65PrepareLive(ctx context.Context, c v65LiveConfig) (v65Workflow, error) {
 	if e = v65CheckEgress(a); e != nil {
 		return zero, e
 	}
-	speed, e := newV65IPerfTool(ctx, c.IPerfPath, c.IPerfSHA256, c.IPerfVersion)
-	if e != nil {
-		return zero, e
-	}
-	if len(c.Bandwidth) > 22 {
-		return zero, errV65Approval
-	}
-	sites := make(map[string]v65IPerfSite, len(c.Bandwidth))
-	for _, band := range c.Bandwidth {
-		if _, ok := sites[band.ID]; ok || band.ID == "" {
-			return zero, errV65Approval
-		}
-		sites[band.ID] = band
-	}
-	limits := v65TransferLimits{MinPayload: c.MinSampleBytes, MaxPayload: c.MaxLegPayload,
-		MinDuration: time.Duration(c.MinSeconds) * time.Second, Timeout: time.Duration(c.TimeoutSeconds) * time.Second}
 	w := v65Workflow{
-		plan: plan, priority: a.PriorityProvince, reserve: a.StopReserve, meter: meter, routes: route, routeRevision: routeRevision, entrances: slices.Clone(c.Entrances), warning: v65LogBudgetWarning,
-		speed: &v65IPerfAdapter{Tool: speed, Sites: sites, Meter: meter}, limits: limits, latencySpacing: 75 * time.Millisecond,
+		plan: plan, priority: a.PriorityProvince, reserve: v65MinGlobalReserve, meter: meter, routes: route, routeRevision: routeRevision, entrances: slices.Clone(c.Entrances), warning: v65LogBudgetWarning,
+		latencySpacing: 75 * time.Millisecond,
 		basic: func(context.Context) (NetworkSettings, error) {
 			local := readNetworkSettings()
 			i, e := v65MeterInterface(a.EgressInterface)
@@ -195,7 +173,7 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 	}
 	history := &v65Panel{store: st, unavailable: "approval-unavailable"}
 	cfg, e := v65OpenLiveConfig(path)
-	if e != nil || cfg.RetryContinuation != nil {
+	if e != nil {
 		return history, nil
 	}
 	workflow, e := v65PrepareLive(ctx, cfg)
@@ -203,21 +181,12 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 		history.unavailable = "executor-unavailable"
 		return history, nil
 	}
-	receipt := v65ReceiptKey(cfg.Approval)
-	var budget v65ManualBudget
-	if cfg.Approval.Schema == 2 {
-		budget = v65ManualBudget{cfg.Approval.BidirectionalLimit, cfg.Approval.ManualDailyLimit}
-		receipt = ""
-	}
-	return &v65Panel{store: st, worker: &v65JobWorker{manual: budget, store: st, receipt: receipt, measurementScope: v65LocalMeterScope(), fingerprint: v65LiveFingerprint(cfg, workflow)}, lifetime: ctx, budget: cfg.Approval.BidirectionalLimit,
-		checkReady: func() bool { return cfg.Approval.valid(time.Now()) && (receipt == "" || st.receiptUnused(receipt)) },
-		prepare: func() ([5]v65JobStage, error) {
-			var no [5]v65JobStage
+	return &v65Panel{store: st, worker: &v65JobWorker{store: st, measurementScope: v65LocalMeterScope(), fingerprint: v65LiveFingerprint(cfg, workflow)}, lifetime: ctx, budget: v65DiagnosticLimit,
+		checkReady: func() bool { return cfg.Approval.valid(time.Now()) },
+		prepare: func() ([3]v65JobStage, error) {
+			var no [3]v65JobStage
 			if !cfg.Approval.valid(time.Now()) {
 				return no, errV65Approval
-			}
-			if workflow.speed.(*v65IPerfAdapter).Tool.verify() != nil {
-				return no, errV65IPerfTool
 			}
 			if cfg.RouteEngine != v65NativeEngine {
 				if e := v65RouteSocketPreflight(); e != nil {
@@ -233,16 +202,9 @@ func v65MakeOptionalPanel(ctx context.Context, db *sql.DB, path string) (*v65Pan
 }
 
 func v65LiveFingerprint(cfg v65LiveConfig, workflow v65Workflow) string {
-	// Ordering determines which stations are reserves, and affects comparisons.
-	var order []string
-	for _, target := range workflow.plan.Targets {
-		if target.Kind == "domestic" || target.Kind == "international" {
-			order = append(order, target.ID+"@"+strconv.Itoa(int(target.BackupPort)))
-		}
-	}
 	return v65PlanFingerprint(cfg.Approval.PriorityProvince, workflow.plan.Targets,
-		[]string{"ordered-standby-v1:" + strings.Join(order, ","), "IPv4", "tcp-connect-20x75ms", workflow.routeRevision, "iperf3:" + cfg.IPerfVersion, "domestic-optional:" + strconv.FormatBool(cfg.Approval.DomesticOptional),
-			strconv.FormatUint(cfg.MinSampleBytes, 10), strconv.FormatUint(cfg.MaxLegPayload, 10), strconv.Itoa(int(cfg.MinSeconds)), strconv.Itoa(int(cfg.TimeoutSeconds))})
+		[]string{"diagnostics-v3", "IPv4", "tcp-connect-20x75ms", workflow.routeRevision})
+
 }
 
 func v65ValidateLocalConfig(ctx context.Context, path string, strict bool) error {
@@ -291,7 +253,6 @@ func v65LocalMeterScope() string {
 
 func v65StrictInventory(a v65Approval) error {
 	p := a.plan()
-	p.DomesticOptional = false
 	gaps := p.readiness(a.PriorityProvince)
 	if len(gaps) > 0 {
 		return errors.New("incomplete coverage: " + strings.Join(gaps, ", "))

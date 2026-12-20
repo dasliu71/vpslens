@@ -13,9 +13,6 @@ import (
 const v65HistoryTables = `CREATE TABLE IF NOT EXISTS health_full_plan_identity (
 	run_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS health_full_trial_receipt (
-	receipt TEXT PRIMARY KEY, run_id TEXT NOT NULL
-);
 CREATE INDEX IF NOT EXISTS health_full_runs_by_stamp ON health_full_runs(stamp DESC);`
 
 var v65Beijing = time.FixedZone("UTC+8", 8*3600)
@@ -73,36 +70,13 @@ func v65PlanFingerprint(priority string, targets []v65Target, methodTags []strin
 	return hex.EncodeToString(sum[:])
 }
 
-var errV65ReceiptUsed = errors.New("live measurement budget receipt has already been used")
-
-func (s v65JobStore) receiptUnused(receipt string) bool {
-	var exists int
-	e := s.db.QueryRow(`SELECT 1 FROM health_full_trial_receipt WHERE receipt=?`, receipt).Scan(&exists)
-	return errors.Is(e, sql.ErrNoRows)
-}
-
-func v65ReceiptKey(a v65Approval) string {
-	// A different byte cap, route inventory, or app restart does not make
-	// an already-attested traffic window reusable.
-	value := sha256.Sum256([]byte(a.EgressInterface + "\x00" + a.VerifiedOn.UTC().Format(time.RFC3339Nano)))
-	return hex.EncodeToString(value[:])
-}
-
 func (s v65JobStore) startWithFingerprint(id, fp string, at time.Time) (bool, error) {
-	return s.startWithReceipt(id, fp, "", at)
+	return s.startWithBatch(id, fp, "", at)
 }
-
-func (s v65JobStore) startWithReceipt(id, fp, receipt string, at time.Time) (bool, error) {
-	return s.startWithBatch(id, fp, receipt, "", at)
-}
-func (s v65JobStore) startWithBatch(id, fp, receipt, batch string, at time.Time) (bool, error) {
-	return s.startReserved(id, fp, receipt, batch, at, v65ManualBudget{})
-}
-func (s v65JobStore) startReserved(id, fp, receipt, batch string, at time.Time, b v65ManualBudget) (bool, error) {
-	if batch != "" && (!healthToken.MatchString(batch) || fp == "" || receipt == "") {
-		return false, errors.New("invalid measurement batch")
+func (s v65JobStore) startWithBatch(id, fp, batch string, at time.Time) (bool, error) {
+	if batch != "" && (!healthToken.MatchString(batch) || fp == "") {
+		return false, errors.New("invalid diagnostic batch")
 	}
-
 	if !healthToken.MatchString(id) {
 		return false, errors.New("invalid check ID")
 	}
@@ -123,27 +97,6 @@ func (s v65JobStore) startReserved(id, fp, receipt, batch string, at time.Time, 
 	n, e := res.RowsAffected()
 	if e != nil || n != 1 {
 		return false, e
-	}
-	if b != (v65ManualBudget{}) {
-		if receipt != "" || !b.available(tx, at) {
-			return false, errV65Daily
-		}
-		if _, e = tx.Exec("INSERT INTO health_full_reservations VALUES(?,?)", id, b.Run); e != nil {
-			return false, e
-		}
-	}
-	if receipt != "" {
-		lock, e := tx.Exec(`INSERT INTO health_full_trial_receipt VALUES(?,?) ON CONFLICT DO NOTHING`, receipt, id)
-		if e != nil {
-			return false, e
-		}
-		claimed, e := lock.RowsAffected()
-		if e != nil {
-			return false, e
-		}
-		if claimed != 1 {
-			return false, errV65ReceiptUsed
-		}
 	}
 	if fp != "" {
 		if _, e = tx.Exec(`INSERT INTO health_full_plan_identity VALUES(?,?)`, id, fp); e != nil {

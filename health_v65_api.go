@@ -17,13 +17,12 @@ type v65Panel struct {
 	// The factory must fail closed when approved inventory, executors, or
 	// metering are missing. No options come from the browser.
 	checkReady func() bool
-	prepare    func() ([5]v65JobStage, error)
+	prepare    func() ([3]v65JobStage, error)
 }
 
 type v65PanelState struct {
 	Ready       bool
 	Unavailable string         `json:",omitempty"`
-	Budget      uint64         `json:",omitempty"`
 	Run         *v65Job        `json:",omitempty"`
 	Evidence    []v65Evidence  `json:",omitempty"`
 	Comparison  *v65Comparison `json:",omitempty"`
@@ -39,10 +38,6 @@ func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
 		if reason == "" {
 			reason = "admission-unavailable"
 		}
-	}
-	if ready && p.worker.manual.Day > 0 && !p.worker.manual.available(p.store.db, time.Now()) {
-		ready = false
-		reason = "daily-budget"
 	}
 	if r.Method == http.MethodGet {
 		if p == nil {
@@ -79,14 +74,14 @@ func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(404)
 				return
 			}
-			jsonOut(w, v65PanelState{Ready: ready, Unavailable: reason, Budget: p.budget})
+			jsonOut(w, v65PanelState{Ready: ready, Unavailable: reason})
 			return
 		}
 		if e != nil {
 			w.WriteHeader(500)
 			return
 		}
-		out := v65PanelState{Ready: ready, Unavailable: reason, Budget: p.budget, Run: &run}
+		out := v65PanelState{Ready: ready, Unavailable: reason, Run: &run}
 		if id != "" && q.Get("report") == "1" {
 			out.Evidence, e = p.store.evidence(run.ID)
 			if e != nil {
@@ -140,7 +135,7 @@ func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, e = p.worker.start(p.lifetime, in.ID, stages)
-		if errors.Is(e, errV65Daily) || errors.Is(e, errV65ReceiptUsed) || errors.Is(e, errV65ProbeBusy) {
+		if errors.Is(e, errV65ProbeBusy) {
 			w.WriteHeader(409)
 			return
 		}

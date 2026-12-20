@@ -25,13 +25,13 @@ func v65PairFixture(t *testing.T, name string) *v65JobWorker {
 	if e = s.initialize(); e != nil {
 		t.Fatal(e)
 	}
-	w := &v65JobWorker{store: s, fingerprint: v65PlanFingerprint("JX", v65SixRegionFixture(), []string{"tcp-v65"}), receipt: "fixture-receipt-" + name, measurementScope: "fixture-scope-" + name}
+	w := &v65JobWorker{store: s, fingerprint: v65PlanFingerprint("JX", v65SixRegionFixture(), []string{"tcp-v65"}), measurementScope: "fixture-scope-" + name}
 	t.Cleanup(func() { c, x := context.WithTimeout(context.Background(), 2*time.Second); defer x(); _ = w.shutdown(c) })
 	return w
 }
 
-func v65PairFixtureStages(delta float64, bytes uint64, started *atomic.Int32) [5]v65JobStage {
-	var stages [5]v65JobStage
+func v65PairFixtureStages(delta float64, bytes uint64, started *atomic.Int32) [3]v65JobStage {
+	var stages [3]v65JobStage
 	for i := range stages {
 		stages[i].Run = func(_ context.Context, p v65JobProgress, _ v65SaveEvidence) error {
 			if i == 0 {

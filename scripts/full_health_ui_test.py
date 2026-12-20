@@ -7,7 +7,7 @@ import argparse, json, pathlib, socket, subprocess, tempfile, time
 from playwright.sync_api import sync_playwright
 args=argparse.ArgumentParser(description=__doc__)
 args.add_argument('--binary', default='./vpslens', type=pathlib.Path)
-args.add_argument('--chromium', default='/usr/bin/chromium')
+args.add_argument('--chromium', default=None)
 options=args.parse_args()
 binary=options.binary.resolve()
 with socket.socket() as listener:
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
                 assert not page.get_by_text("网络质量体检 · 查看报告或选择项目").count(), width
             card.get_by_role("button",name="开始完整体检").click()
-            page.get_by_text("本次双向预算: 10.00 GB").wait_for()
+            assert page.get_by_text("本次双向预算", exact=False).count() == 0
             page.get_by_role("button",name="确认开始").click()
             card.get_by_text("重点延迟 · 5/18").wait_for()
             page.reload()

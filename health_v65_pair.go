@@ -20,12 +20,12 @@ type v65PairAdmission struct {
 	Batch, Left, Right string
 }
 
-func v65StartLocalPair(ctx context.Context, left, right *v65JobWorker, a, b [5]v65JobStage) (v65PairAdmission, error) {
+func v65StartLocalPair(ctx context.Context, left, right *v65JobWorker, a, b [3]v65JobStage) (v65PairAdmission, error) {
 	var out v65PairAdmission
 	if ctx == nil || ctx.Err() != nil || left == nil || right == nil || left == right ||
 		left.store.db == nil || right.store.db == nil || left.store.db == right.store.db ||
-		left.fingerprint == "" || left.fingerprint != right.fingerprint || left.receipt == "" ||
-		right.receipt == "" || left.receipt == right.receipt || left.measurementScope == "" || right.measurementScope == "" || left.measurementScope == right.measurementScope {
+		left.fingerprint == "" || left.fingerprint != right.fingerprint ||
+		left.measurementScope == "" || right.measurementScope == "" || left.measurementScope == right.measurementScope {
 		return out, errV65PairNotAdmitted
 	}
 	for i := range a {
@@ -35,7 +35,7 @@ func v65StartLocalPair(ctx context.Context, left, right *v65JobWorker, a, b [5]v
 	}
 	pair := v65PairAdmission{Batch: randomID(), Left: randomID(), Right: randomID()}
 	goTogether := make(chan struct{})
-	wrapper := func(stages [5]v65JobStage) [5]v65JobStage {
+	wrapper := func(stages [3]v65JobStage) [3]v65JobStage {
 		first := stages[0].Run
 		stages[0].Run = func(run context.Context, publish v65JobProgress, save v65SaveEvidence) error {
 			select {

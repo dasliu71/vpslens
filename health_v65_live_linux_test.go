@@ -17,7 +17,7 @@ import (
 
 func TestV65LoadLivePolicyRejectsSharedWritableOrLink(t *testing.T) {
 	d := t.TempDir()
-	value := v65LiveConfig{Approval: v65ApprovalFixture(time.Now().UTC()), IPerfProvenanceURL: "https://example.com/fixture"}
+	value := v65LiveConfig{Approval: v65ApprovalFixture(time.Now().UTC())}
 	b, e := json.Marshal(value)
 	if e != nil {
 		t.Fatal(e)
@@ -59,7 +59,8 @@ func TestV65ObsoleteApprovalDoesNotHideHistoryOrResumeTraffic(t *testing.T) {
 	if _, e := store.start(id, now.Add(-4*time.Hour)); e != nil {
 		t.Fatal(e)
 	}
-	cfg := v65LiveConfig{Approval: v65ApprovalFixture(now.Add(-4 * time.Hour)), IPerfProvenanceURL: "https://example.com/fixture"}
+	cfg := v65LiveConfig{Approval: v65ApprovalFixture(now.Add(-4 * time.Hour))}
+	cfg.Approval.Schema = 1
 	b, e := json.Marshal(cfg)
 	if e != nil {
 		t.Fatal(e)

@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -89,41 +88,36 @@ func TestV65HistoryComparesOnlySameScopeAndBeijingPeak(t *testing.T) {
 	}
 }
 
-func TestV65ReceiptCannotRestartTheSameBudgetAfterCancellation(t *testing.T) {
-	db, e := sql.Open("sqlite3", filepath.Join(t.TempDir(), "receipt.db"))
-	if e != nil {
-		t.Fatal(e)
+func TestV65LegacyThroughputEvidenceStaysOnDisk(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "legacy.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer db.Close()
-	now := time.Now()
-	s := v65JobStore{db}
-	if e = s.initialize(); e != nil {
-		t.Fatal(e)
+	store := v65JobStore{db}
+	if err = store.initialize(); err != nil {
+		t.Fatal(err)
 	}
-	approval := v65ApprovalFixture(now)
-	receipt := v65ReceiptKey(approval)
-	id := "receipt-fixture-first"
-	if !s.receiptUnused(receipt) {
-		t.Fatal("new receipt unexpectedly consumed")
+	const id = "legacy-diagnostic-01"
+	if started, err := store.start(id, time.Now()); !started || err != nil {
+		t.Fatalf("start: %v %v", started, err)
 	}
-	if ok, e := s.startWithReceipt(id, "", receipt, now); e != nil || !ok {
-		t.Fatalf("start: %v %v", ok, e)
+	if _, err = db.Exec(`UPDATE health_full_runs SET stage=5,done=8,total=8,state='complete' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
 	}
-	job, e := s.read(id)
-	if e != nil {
-		t.Fatal(e)
+	const original = `{"Stage":5,"Slot":"01","Speed":{"Status":"complete"}}`
+	if _, err = db.Exec(`INSERT INTO health_full_evidence(run_id,stage,slot,body) VALUES(?,5,'01',?)`, id, original); err != nil {
+		t.Fatal(err)
 	}
-	if e = s.finish(job, "cancelled", now.Add(time.Minute)); e != nil {
-		t.Fatal(e)
+	row, err := store.read(id)
+	if err != nil || row.State != "complete" || row.Stage != 5 {
+		t.Fatalf("legacy run: %+v %v", row, err)
 	}
-	approval.BidirectionalLimit--
-	if v65ReceiptKey(approval) != receipt {
-		t.Fatal("editing the cap unlocked the same attestation")
+	if _, err = store.evidence(id); err != nil {
+		t.Fatal(err)
 	}
-	if ok, e := s.startWithReceipt("receipt-fixture-replay", "", receipt, now.Add(time.Minute)); !errors.Is(e, errV65ReceiptUsed) || ok {
-		t.Fatalf("same budget was reused: %v %v", ok, e)
-	}
-	if _, e = s.read("receipt-fixture-replay"); !errors.Is(e, sql.ErrNoRows) {
-		t.Fatalf("rejected trial left active job: %v", e)
+	var body string
+	if err = db.QueryRow(`SELECT body FROM health_full_evidence WHERE run_id=?`, id).Scan(&body); err != nil || body != original {
+		t.Fatalf("old evidence changed: %q %v", body, err)
 	}
 }

@@ -781,7 +781,7 @@ const detail = computed(() => hist.value?.Probe)
           :running="!!current?.Tracing"
           :count="current?.Info.TraceCount ?? 0"
         />
-        <FullHealthCard v-if="!demo && name && nodes.length === 1" @visible="fullHealthShowing = $event" />
+        <FullHealthCard v-if="name && nodes.length === 1" @visible="fullHealthShowing = $event" />
         <section v-if="!fullHealthShowing" class="card"><button class="link" @click="openHealth">{{ t('网络质量体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button>
         <p v-if="healthSummary?.State" role="status">{{ healthSummary.State==='running'?t('正在检测','Running')+' '+healthSummary.Done+'/'+healthSummary.Configured:stamp(healthSummary.Ended||healthSummary.Started) }}
         <template v-if="healthSummary.State!=='running'"> · {{t('失败','Failed')}} {{healthSummary.Failed}} · {{t('终点未确认','Unconfirmed')}} {{healthSummary.Unconfirmed}} · {{t('未测','Not run')}} {{healthSummary.Unexecuted}}</template></p></section></div>

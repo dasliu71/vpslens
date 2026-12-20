@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"time"
 )
@@ -11,7 +10,7 @@ import (
 var errV65WorkflowNotReady = errors.New("full check needs an approved inventory and verified traffic meter")
 var errV65TrialStop = errors.New("full check stopped: wire budget or meter")
 
-const v65MinGlobalReserve uint64 = 64 << 20
+const v65MinGlobalReserve uint64 = 4 << 20
 
 type v65Workflow struct {
 	plan           v65Plan
@@ -26,13 +25,11 @@ type v65Workflow struct {
 	routes         v65RouteAdapter
 	routeRevision  string
 	entrances      []EntranceRecord
-	speed          v65ThroughputAdapter
-	limits         v65TransferLimits
 }
 
-func (w v65Workflow) prepare() ([5]v65JobStage, error) {
-	var off [5]v65JobStage
-	if w.meter == nil || w.basic == nil || w.routes == nil || w.speed == nil || w.warning == nil ||
+func (w v65Workflow) prepare() ([3]v65JobStage, error) {
+	var off [3]v65JobStage
+	if w.meter == nil || w.basic == nil || w.routes == nil || w.warning == nil ||
 		w.reserve < v65MinGlobalReserve || w.reserve >= w.plan.Budget || len(w.plan.readiness(w.priority)) != 0 {
 		return off, errV65WorkflowNotReady
 	}
@@ -40,39 +37,6 @@ func (w v65Workflow) prepare() ([5]v65JobStage, error) {
 		return off, errV65WorkflowNotReady
 	}
 	if _, e := v65RouteTargets(w.priority, w.plan.Targets); e != nil {
-		return off, errV65WorkflowNotReady
-	}
-	var bands [2][]v65Target
-	estimator, ok := w.speed.(v65WireReservation)
-	if !ok {
-		return off, errV65WorkflowNotReady
-	}
-	remaining := w.plan.Budget - w.reserve
-	distinct := map[string]bool{}
-	w.plan.Targets = slices.Clone(w.plan.Targets)
-	for i, t := range w.plan.Targets {
-		t.Protocols = slices.Clone(t.Protocols)
-		w.plan.Targets[i] = t
-		if t.Kind != "domestic" && t.Kind != "international" {
-			continue
-		}
-		addr := t.Address.String()
-		if distinct[addr] {
-			return off, errV65WorkflowNotReady
-		}
-		distinct[addr] = true
-		n, e := estimator.wireReservation(t, w.limits)
-		if e != nil || n == 0 || n > remaining/2 {
-			return off, errV65WorkflowNotReady
-		}
-		remaining -= 2 * n
-		if t.Kind == "domestic" {
-			bands[0] = append(bands[0], t)
-		} else {
-			bands[1] = append(bands[1], t)
-		}
-	}
-	if len(bands[0]) > 10 || len(bands[1]) > 12 {
 		return off, errV65WorkflowNotReady
 	}
 	var gate v65TrafficGate
@@ -227,89 +191,6 @@ func (w v65Workflow) prepare() ([5]v65JobStage, error) {
 			return nil
 		})
 		return e
-	}
-	for k, targets := range bands {
-		off[k+3].Run = func(ctx context.Context, publish v65JobProgress, save v65SaveEvidence) error {
-			used, e := use()
-			if e != nil {
-				return e
-			}
-			if k == 0 && w.plan.DomesticOptional && len(targets) == 0 {
-				// The one work item is recording the omission, not a
-				// throughput sample. The report names it distinctly.
-				if e = save(v65Evidence{Stage: 4, Slot: "domestic-unavailable", Speed: &v65PublicSpeed{Status: "domestic-unavailable"}}); e != nil {
-					return e
-				}
-				if e = publish(1, 1, used); e != nil {
-					return e
-				}
-				return errV65StagePartial
-			}
-			if e = publish(0, len(targets), used); e != nil {
-				return e
-			}
-			seen := map[string]int{}
-			carriers := map[string]int{}
-			for i, target := range targets {
-				if e = ctx.Err(); e != nil {
-					return e
-				}
-				carrier := ""
-				if k == 0 {
-					carrier = target.Carrier
-				}
-				// Keep the configured slot order. Every backup is separately
-				// approved and reserved before starting the job.
-				goal := 8
-				if k == 0 {
-					goal = 2
-				}
-				seen[carrier]++
-				backup := seen[carrier] > goal
-				if carriers[carrier] >= goal {
-					bytes, e := use()
-					if e != nil {
-						return e
-					}
-					if e = publish(i+1, len(targets), bytes); e != nil {
-						return e
-					}
-					continue
-				}
-				row := v65MeasureThroughput(ctx, target, w.limits, &gate, w.meter, w.warning, w.speed)
-				entry, e := v65SafeThroughput(k+4, i+1, carrier, row)
-				if e == nil {
-					entry.Speed.Backup = backup
-					e = save(entry)
-				}
-				if e != nil {
-					return e
-				}
-				bytes, meterErr := use()
-				if e = publish(i+1, len(targets), bytes); e != nil {
-					return e
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if meterErr != nil || row.Status == "traffic-budget" || row.Status == "traffic-meter-unavailable" {
-					return errV65TrialStop
-				}
-				if row.Status == "complete" && row.Upload != nil && row.Download != nil {
-					carriers[carrier]++
-				}
-			}
-			if k == 0 {
-				for _, carrier := range healthCarriers {
-					if carriers[carrier] < 2 {
-						return errV65StagePartial
-					}
-				}
-			} else if carriers[""] < 8 {
-				return errV65StagePartial
-			}
-			return nil
-		}
 	}
 	return off, nil
 }

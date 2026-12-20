@@ -2,16 +2,12 @@
 
 ## 6.5.0 · On-demand network diagnostics / 按需网络体检
 
-- Support repeatable, confirmed checks with an opt-in local policy, rolling
-  traffic admission, approved alternate ports and standby sites.
-- Add a manually triggered background check with a compact mobile report, history,
-  redacted export, separate TCP and UDP route evidence, and budget protection.
-- An overseas VPS using the official Ookla CLI did not obtain valid mainland
-  China results: the service did not return the requested mainland servers.
-  A local approval policy may explicitly omit mainland throughput. Reports
-  show it as not tested; no overseas or synthetic values are substituted.
-- 当前海外 VPS 经 Ookla 官方 CLI 未取得大陆站点有效结果。经明确配置可跳过
-  国内吞吐，报告标注未测，不以海外或模拟数据补齐。
+- Add repeatable, confirmed background checks for network information, regional
+  latency and TCP/UDP route evidence, with mobile progress, history and redacted exports.
+- Remove domestic and international throughput tests and their admission gates.
+  Keep live transfer rates, traffic accounting, and saved history.
+- 手机一键体检保留基础信息、重点延迟和三网回程；取消国内及国际吞吐，
+  保留实时速率、流量统计和历史记录。
 
 ## 6.4.1 · Adjacent transit hops / 连续近端跳点
 
