@@ -95,3 +95,7 @@ make
 ```
 
 欢迎中英文反馈。先看 [路线图](docs/roadmap.md) 和 [贡献说明](CONTRIBUTING.md)。报告问题只用模拟数据。项目代码采用 Apache-2.0 许可，第三方内容见 [NOTICE](NOTICE)。
+
+## 可选持续网络质量工作台（6.6）
+
+[配置、统计口径与限制](docs/quality.md)。本机独立采集器支持授权双栈 TCP/TLS、TCP MTR 回程、可选 Globalping 真实去程、RIPE RIS/RPKI、DROP 和 Tor 证据；公开版本不自带私人或未经授权的端点。外部缺测不替代为本机数据。远端完整体检通过独立节点身份、HTTPS 长轮询及本机私有策略。

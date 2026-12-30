@@ -17,5 +17,7 @@ install -m 0755 "$exe" "$staging/vpslens"
 mkdir -p "$staging/docs"
 cp docs/network-health.md docs/full-health-preflight.md docs/health-catalog.example.json "$staging/docs/"
 cp -r config.example.json README.md README.zh-CN.md LICENSE NOTICE licenses SECURITY.md verify_local.py "$staging/"
-cp docs/{guide,privacy,guide.zh-CN}.md "$staging/docs/"
+cp docs/{guide,privacy,guide.zh-CN,quality}.md "$staging/docs/"
+cp -r quality deploy "$staging/"
+find "$staging" -type d -name __pycache__ -prune -exec rm -rf {} +
 tar --owner=0 --group=0 --numeric-owner --mtime=@0 --sort=name -czf "out/vpslens-${version}-linux-${arch}.tar.gz" -C "$staging" .

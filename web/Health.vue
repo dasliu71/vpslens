@@ -201,11 +201,11 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
 
 <template>
 <section class="card health" aria-labelledby="health-title">
- <div class="row"><button class="link" @click="emit('back')">{{ t('‹ 返回','‹ Back') }}</button><h2 id="health-title">{{ t('网络体检','Network health') }}</h2></div>
+ <div class="row"><h2 id="health-title">{{ t('专项体检','Additional checks') }}</h2></div>
  <p v-if="demo">{{ t('仅为模拟数据，不发送探测。','Simulated data only. No probes are sent.') }}</p>
  <p v-if="error" class="bad" role="alert">{{ error }}</p>
  <button v-if="failedBatch.length" :disabled="waiting" @click="submit('retry-batch')">{{t('仅重试未启动节点','Retry only nodes that did not start')}}</button>
-<button class="link" v-if="!demo&&!running" @click="showForm=!showForm">{{showForm?t('收起选项','Hide options'):t('选择体检项目','Configure check')}}</button> <form v-if="showForm&&!demo && !running && (!catalog?.Remote || catalog?.Ready)" class="health-controls" @submit.prevent="submit('start')">
+<button class="link" v-if="!demo&&!running && catalog && (!catalog.Remote || catalog.Ready)" @click="showForm=!showForm">{{showForm?t('收起选项','Hide options'):t('选择体检项目','Configure check')}}</button> <form v-if="showForm&&!demo && !running && (!catalog?.Remote || catalog?.Ready)" class="health-controls" @submit.prevent="submit('start')">
   <div v-if="!catalog?.Remote"><button class="link" type="button" @click="preset(false)">{{t('快速体检','Quick')}}</button> · <button type="button" class="link" @click="preset(true)">{{t('完整体检','Full')}}</button><p>{{t('可自定义项目。外部查询另行勾选确认。','Customize below. Confirm optional lookups separately.')}}</p></div>
   <label>{{ t('模式','Mode') }}<select v-model="mode"><option v-if="!catalog?.Remote" value="common">{{ t('常用目标','Common targets') }}</option><option value="national">{{ t('全国三网','National matrix') }}</option><option value="custom">{{ t('自定义','Custom') }}</option></select></label>
   <label>{{ t('地址族','Address family') }}<select v-model="family"><option>IPv4</option><option>IPv6</option></select></label>
@@ -226,7 +226,7 @@ watch(()=>props.node,()=>{tab.value=0;showForm.value=false})
 </fieldset><p v-else>{{ t('由 VPS 发起。仅对已批准目标发包，每个端点最多 5 次。','The VPS sends up to 5 probes per approved endpoint.') }}</p>
   <button type="submit" :disabled="waiting || (directory&&!consent) || (mode==='national'&&!directory&&!targets.some(x=>x.Province)) || (mode==='custom' && !ids.length) || (!batchNodes.length && routes==='deep' && (routeIDs.length<1 || routeIDs.length>2))">{{ t('开始体检','Start check') }}</button>
  </form>
- <p v-if="catalog?.Remote && !catalog?.Ready">{{t('此 Agent 尚未启用体检。既有监控不受影响。','This agent has not enabled health checks. Monitoring is unchanged.')}}</p>
+ <p v-if="catalog?.Remote && !catalog?.Ready">{{t('此节点未启用专项延迟测试，不影响完整体检。','Optional latency jobs are disabled independently of full checks.')}}</p>
  <div v-if="running" role="status"><p>{{ t('关掉页面后继续。','This keeps running after the page closes.') }} {{running.Stats?.Done ?? running.Results.filter(x=>x.Attempts.length===5).length}} / {{running.Stats?.Configured ?? running.Configured}}</p><button :disabled="waiting" @click="submit('cancel')">{{t('停止并保留','Stop and keep results')}}</button></div>
  <div v-if="report" class="health-report">
 <nav class="quality-nav"><button v-for="(text,i) in tabs" :key="i" :aria-pressed="tab===i" @click="tab=i">{{text}}</button></nav>

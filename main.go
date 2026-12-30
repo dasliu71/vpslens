@@ -30,11 +30,13 @@ import (
 //go:embed web/dist
 var assets embed.FS
 
-const version = "6.5.2"
+const version = "6.6.0"
 
 type Config struct {
-	fullHealthPolicy  string
-	EnableHealthAgent bool
+	fullHealthPolicy      string
+	EnableHealthAgent     bool
+	EnableFullHealthAgent bool
+	QualitySnapshot       string
 	Options
 	worker          *routeWorker
 	Plans           map[string]Plan
@@ -56,6 +58,12 @@ func validKey(k string) bool {
 	return ok && (typ == "tcp" || typ == "icmp") && label.MatchString(name)
 }
 func (c Config) validate() error {
+	if c.QualitySnapshot != "" && (c.Endpoint != "" || !filepath.IsAbs(c.QualitySnapshot)) {
+		return errors.New("QualitySnapshot requires an absolute local panel path")
+	}
+	if c.EnableFullHealthAgent && c.Endpoint == "" {
+		return errors.New("full health agent requires agent mode")
+	}
 	if c.HealthServices != nil {
 		if e := c.HealthServices.validate(); e != nil {
 			return e
@@ -117,6 +125,7 @@ func (c Config) validate() error {
 }
 
 type Node struct {
+	FullMode                 string `json:",omitempty"`
 	Usage                    *Usage `json:",omitempty"`
 	Bandwidth, Role, Country string
 	AutoRenew                bool
@@ -133,6 +142,7 @@ type Node struct {
 	Price, Region            string
 }
 type server struct {
+	bridge                fullBridge
 	agentHealth           agentHealthControl
 	health                healthControl
 	fullHealth            *v65Panel
@@ -248,6 +258,10 @@ func (s *server) list(now int64) []Node {
 	for _, n := range s.nodes {
 		n.Online = n.At != 0 && now-n.At <= 20
 		n.CanTrace = n.Info.TraceCount > 0
+		n.FullMode = "remote"
+		if n.Name == s.cfg.Name {
+			n.FullMode = "hub"
+		}
 		n.Tracing = n.Name == s.cfg.Name && (s.ctx.running.Load() || len(s.ctx.out) > 0)
 		n.Price = s.cfg.Plans[n.Name].Price
 		plan := s.cfg.Plans[n.Name]
@@ -335,6 +349,10 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/report", s.report)
 	mux.HandleFunc("POST /api/health-agent", s.healthAgentAPI)
+	mux.HandleFunc("POST /api/full-agent", s.exchangeFull)
+	mux.HandleFunc("GET /api/remote-full", s.remoteFull)
+	mux.HandleFunc("GET /api/quality-snapshot", s.qualitySnapshotAPI)
+	mux.HandleFunc("POST /api/remote-full", s.remoteFull)
 	mux.HandleFunc("POST /api/login", s.account)
 	mux.HandleFunc("POST /api/logout", s.account)
 	mux.HandleFunc("GET /api/events", s.events)
@@ -406,10 +424,13 @@ func run(ctx context.Context, c Config, path string, port int) error {
 		c.worker = newWorker()
 		agentCtx, cancel := context.WithCancel(ctx)
 		agentDone := make(chan struct{})
+		fullDone := make(chan struct{})
+		go func() { defer close(fullDone); remoteExecutor(agentCtx, c, path) }()
 		go func() { defer close(agentDone); agentHealthLoop(agentCtx, c, c.worker) }()
 		collect(ctx, c, sender(ctx, c, nil))
 		cancel()
 		<-agentDone
+		<-fullDone
 		return nil
 	}
 	if port < 1024 || port > 65535 {

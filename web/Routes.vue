@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isBackup, size, orderNet, latency, estimate } from "./fleet-ui"
 import { t } from './measure'
 import { routeQualityText } from './route-quality'
 import { tr, language, changeLanguage, eventText } from './language'
@@ -11,7 +12,7 @@ const routes = ref<Route[]>([]),
 const recent = computed(() =>
   routes.value.filter(
     (r, i, a) => a.findIndex((q) => q.Label === r.Label && q.Family === r.Family) === i,
-  ),
+  ).sort((a,b)=>orderNet(a.Label)-orderNet(b.Label)),
 )
 function shortPath(r: Route) {
   if(r.Quality) return routeQualityText(r.Quality)
@@ -183,7 +184,7 @@ onUnmounted(() => {
     </p>
     <details v-for="r in recent" :key="r.Label + r.Family">
       <summary>
-        <b>{{ r.Label }}</b><span>{{ shortPath(r) }}</span>
+        <b>{{ r.Label }}</b><span>{{ r.Quality?.Line ? estimate(r) : shortPath(r) }}</span>
         <span
           class="pill"
           :class="{

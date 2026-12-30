@@ -17,7 +17,7 @@ type Change={Province:string; Carrier:string; MedianMS:number; P95MS:number; Fai
 type Comparison={Available:boolean; Reason:string; Previous?:HistoryRow; Latency?:Change[]}
 type Reply = { Ready:boolean; InterfaceCeiling?:number; Unavailable?:string; Run?:Run; Evidence?:Evidence[]; Comparison?:Comparison }
 const demo = __DEMO__
-defineProps<{nodeName?:string}>()
+const props=defineProps<{nodeName?:string;remote?:boolean}>()
 const emit=defineEmits<{visible:[boolean]}>()
 const state=ref<Reply>()
 const visible=computed(()=>!!(state.value?.Ready || state.value?.Run || state.value?.Unavailable))
@@ -71,7 +71,7 @@ async function openReport(id:string,moveFocus=true,latest=false){
   const seq=++sequence
   message.value=''
   try{
-    const result=await api<Reply>(endpoint+'?report=1&compare=1&id='+encodeURIComponent(id)+filterQuery())
+    const result=await api<Reply>(endpoint+sep+'report=1&compare=1&id='+encodeURIComponent(id)+filterQuery())
     if(seq!==sequence || result.Run?.ID!==id) return
     report.value=(result.Evidence ?? []).filter(row=>row.Stage>=1 && row.Stage<=3)
     selectedReport.value=result.Run
@@ -107,7 +107,7 @@ function selectPane(pane:string){reportPane.value=reportPane.value===pane?'':pan
 async function loadHistory(){
   const seq=++historySequence
   try{
-    const rows=await api<HistoryRow[]>(endpoint+'?history=1'+filterQuery())
+    const rows=await api<HistoryRow[]>(endpoint+sep+'history=1'+filterQuery())
     if(seq===historySequence)history.value=rows
   }catch{if(seq===historySequence)message.value=t('历史记录暂不可读','Could not read history')}
 }
@@ -207,12 +207,13 @@ function guardStop(run?:Run) {
     + ' ' + t('最后有效读数（含同期正常业务）：','Last valid reading (includes concurrent traffic): ') + size + ' MB'
 }
 const stateText=computed(()=>displayState(state.value?.Run?.State))
-const endpoint='/api/health/full'
+const endpoint=props.remote ? '/api/remote-full?node='+encodeURIComponent(props.nodeName||'') : '/api/health/full'
+const sep=props.remote?'&':'?'
 let timer=0, reading=false
 async function refresh(){
   if (reading || document.hidden) return
   reading=true
-  try {state.value=await api<Reply>(endpoint)} catch {if (state.value) message.value=t('暂时无法读取进度','Could not read progress')}
+  try {state.value=await api<Reply>(endpoint)} catch {if(props.remote){state.value={Ready:false,Unavailable:'offline'}}else if (state.value) message.value=t('暂时无法读取进度','Could not read progress')}
   finally {reading=false}
 }
 function requestStop(){
@@ -249,6 +250,7 @@ onUnmounted(()=>{
       <h2 id="health-full-title"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 4v5c0 4.5-4 7.7-8 9-4-1.3-8-4.5-8-9V7l8-4Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>{{ t('网络体检','Network check') }}</h2>
       <span v-if="active || stateText" class="pill health-full-status" :class="{quiet:!active && state?.Run?.State!=='complete'}">{{ active ? t('进行中','Running') : stateText }}</span>
     </div>
+    <small v-if="remote">{{nodeName}} · {{t('在该节点执行并保存报告','Runs and saves reports on this node')}}</small>
     <small v-if="demo">{{ t('模拟报告，不发起探测。','Simulated report; no probes are sent.') }}</small>
     <div v-if="active && state?.Run" role="status">
       <p>{{ stages[state.Run.Stage-1] || t('旧版体检','Legacy check') }} · {{ state.Run.Total ? state.Run.Done + '/' + state.Run.Total : t('准备中','Preparing') }}</p>
@@ -260,8 +262,8 @@ onUnmounted(()=>{
     <template v-else>
       <p v-if="state?.Run" class="health-full-note">{{ t('最近一次','Last check') }} · {{ stamp(state.Run.Ended || state.Run.Started) }}</p>
       <p v-if="state?.Run?.StopReason">{{ guardStop(state.Run) }}</p>
-      <p v-if="!state?.Run">{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
-      <small v-if="state?.Unavailable">{{ state.Unavailable==='approval-unavailable' ? t('尚未配置有效的本机探测目标，历史报告仍可查看。','No valid local diagnostic targets. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
+      <p v-if="!state?.Run && !state?.Unavailable">{{ t('还没有完整体检记录。体检仅手动运行。','No full check yet. Checks only run when you start them.') }}</p>
+      <small v-if="state?.Unavailable">{{ state.Unavailable==='offline' ? t('远程完整体检未连接，请检查探针版本和本机策略。','Full checks offline. Check the remote agent and its local policy.') : state.Unavailable==='remote-budget-exceeded' ? t('远端体检须保留 64 MiB 接口上限。','Remote checks require a 64 MiB interface ceiling.') : state.Unavailable==='approval-unavailable' ? t('尚未配置有效的本机探测目标，历史报告仍可查看。','No valid local diagnostic targets. Saved reports are still available.') : state.Unavailable==='executor-unavailable' ? t('探测工具或流量计量未准备好，历史报告仍可查看。','Probe or metering preflight did not pass. Saved reports are still available.') : t('本次体检未获准开始，历史报告仍可查看。','A new run is not admitted. Saved reports are still available.') }}</small>
     </template>
     <div v-if="state?.Run || state?.Ready" class="health-full-actions" :class="{'health-full-three':threeActions}">
       <button v-if="state?.Run && !active" :class="threeActions ? 'dashboard-card-action' : 'health-full-control health-full-primary'" :aria-expanded="expanded && selectedReport?.ID===state.Run.ID" aria-controls="health-full-report" @click="toggleReport">{{ expanded && selectedReport?.ID===state.Run.ID ? t('收起报告','Hide report') : t('最新报告','Latest report') }}</button>

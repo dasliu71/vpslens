@@ -41,6 +41,10 @@ For evening use, try Birch first. Switch to 30 days and Cedar stays visible but 
 
 The network health entry below the probe table opens on-demand local checks, a 31 × 3 optional catalog matrix, and independent report history. [Configuration and limits](docs/network-health.md). No national endpoints or external services are enabled by default.
 
+## Optional continuous network quality (6.6)
+
+[Configuration, methodology and limits](docs/quality.md). Add explicitly authorized dual-stack TCP/TLS targets and TCP MTR returns; opt into actual Globalping forward probes and RIPE RIS/RPKI, DROP and Tor evidence. Empty coverage and unavailable sources remain visible. Full-check agents can use their own private policy and storage over the authenticated HTTPS exchange.
+
 ## Hosting and privacy
 
 - Mobile layout with [dark mode](docs/en-dark.png). One Go binary embeds Vue and SQLite. No Docker required. Add agents only for additional hosts.

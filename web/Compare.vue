@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isBackup, size, orderNet, latency, estimate } from "./fleet-ui"
 import { tr, language, changeLanguage, eventText } from './language'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import {
@@ -20,7 +21,7 @@ type Row = {
   P95: number | null
   Trend: (number | null)[]
 }
-const keys = computed(() => Array.from(new Set(p.nodes.flatMap((n) => Object.keys(n.Probes ?? {})))))
+const keys = computed(() => Array.from(new Set(p.nodes.flatMap((n) => Object.keys(n.Probes ?? {})))).sort((a,b)=>orderNet(a)-orderNet(b)))
 const metric = ref(keys.value.find((k) => !k.includes('本机')) ?? keys.value[0] ?? 'cpu'),
   days = ref(demo ? 7 : 1),
   peak = ref(demo),
@@ -53,19 +54,38 @@ watch(
   { immediate: true },
 )
 const tick = window.setInterval(() => {
-  if (!document.hidden) void load()
+  if (!document.hidden) {void load();void refreshRoutes()}
 }, 60000)
 onUnmounted(() => clearInterval(tick))
-for (const n of p.nodes) {
-  api<Route[]>('/api/routes?node=' + encodeURIComponent(n.Name))
-    .then((list) => {
-      paths.value[n.Name] = list
-        .filter((x, i) => list.findIndex((r) => r.Label === x.Label) === i)
-        .map((x) => x.Label + ' ' + eventText(x.Path))
-        .join(' · ')
-    })
-    .catch(() => {})
+const traces=ref<Record<string,Route[]>>({})
+async function refreshRoutes(){
+ for(const n of p.nodes){
+  try{
+   const list=await api<Route[]>('/api/routes?node='+encodeURIComponent(n.Name)) || []
+   traces.value[n.Name]=list
+   paths.value[n.Name]=list.filter((x,i)=>list.findIndex(y=>y.Label===x.Label)===i)
+    .sort((a,b)=>orderNet(a.Label)-orderNet(b.Label))
+    .map(x=>x.Label+' '+eventText(x.Path)).join(' · ')
+  }catch{delete traces.value[n.Name];delete paths.value[n.Name]}
+ }
 }
+watch(()=>p.nodes.map(n=>n.Name).join('|'),refreshRoutes,{immediate:true})
+const pair=computed(()=>[...p.nodes].sort((a,b)=>a.Name.localeCompare(b.Name,'zh-CN')))
+const matches=computed(()=>keys.value.filter(k=>k.startsWith('tcp/')&&orderNet(k)<3).map(k=>{
+ const nodes=pair.value
+ const label=k.split('/')[1]
+ const values=nodes.map(n=>n.Online&&n.Checked&&n.At-n.Checked<=90?n.Probes?.[k]:undefined)
+ const targetIDs=nodes.map(n=>n.Info?.Targets?.[k])
+ const checks=nodes.map(n=>n.Checked)
+ const comparable=nodes.length>=2 && targetIDs.every(id=>!!id && id===targetIDs[0]) &&
+   Math.max(...checks)-Math.min(...checks)<=60 && values.every(v=>v!=null)
+ const numeric=values.map(v=>v==null?Infinity:Number(v.toFixed(1)))
+ const best=Math.min(...numeric)
+ const winner=comparable && numeric.filter(v=>v===best).length===1 ? numeric.indexOf(best) : -1
+ const diff=comparable&&numeric.length===2?(Math.round(numeric[1]*10)-Math.round(numeric[0]*10))/10:null
+ return {k,label,values,diff,winner}
+}))
+const tt=(cn:string,en:string)=>language==='zh'?cn:en
 const sameTarget = computed(() => {
   if (!metric.value.includes('/')) return true
   const ids = rows.value
@@ -109,9 +129,22 @@ function line(r: Row) {
 }
 </script>
 <template>
+  <section v-if="pair.length>=2 && pair.length<=3 && matches.length" class="duel" :class="{'trio':pair.length===3}">
+    <div class="row"><h2>{{tt('三网实时对比','Live latency')}}</h2><small>TCP · ms</small></div>
+    <div class="duelrow headings"><span>{{tt('目标','Target')}}</span><b v-for="n in pair" :key="n.Name">{{n.Name}}</b><span v-if="pair.length===2">{{tt('相差','Gap')}}</span></div>
+    <button class="duelrow" v-for="it in matches" :key="it.k" @click="metric=it.k" :aria-pressed="metric===it.k">
+      <span>{{it.label}}</span>
+      <span v-for="(n,i) in pair" :key="n.Name" :class="{bad:it.values[i]===null}">
+        <b :class="{winner:it.winner===i}">{{!n.Online?tt('离线','Offline'):it.values[i]===undefined?tt('未采样','No data'):it.values[i]===null?tt('失败','Failed'):val(it.values[i])}}</b>
+        <small>{{estimate(traces[n.Name]?.find(r=>r.Label===it.label))}}</small>
+      </span>
+      <span v-if="pair.length===2">{{it.diff==null?'—':val(Math.abs(it.diff))}}</span>
+    </button>
+    <small>{{tt('仅在同目标、60 秒内有效样本中标记唯一最低延迟。≈ 为终点未确认；点行查看趋势。','Highlights the unique lowest latency for matching targets and valid samples within 60 seconds. ≈ means unconfirmed. Select a row for trends.')}}</small>
+  </section>
   <section class="compare">
     <div class="row">
-      <h2>{{ tr('多机对比') }}</h2>
+      <h2>{{tt('历史趋势','History')}}</h2>
       <label class="inline"><input type="checkbox" v-model="peak" />{{ tr('晚高峰') }}</label>
     </div>
     <p v-if="demo" style="color: var(--fg); line-height: 1.55">
@@ -196,3 +229,12 @@ function line(r: Row) {
     </div>
   </section>
 </template>
+
+<style scoped>
+.trio .duelrow{grid-template-columns:minmax(56px,.9fr) repeat(3,minmax(0,1fr));gap:5px;text-align:center}
+.trio .duelrow>:last-child{text-align:center}
+.trio .headings b{overflow-wrap:anywhere;line-height:1.2}
+.trio button.duelrow{min-height:48px}
+.trio .duelrow small{line-height:1.2;overflow-wrap:anywhere}
+@media(max-width:390px){.trio{padding:12px}.trio .duelrow{gap:3px}.trio .headings{font-size:11px}.trio .duelrow small{font-size:10px}}
+</style>

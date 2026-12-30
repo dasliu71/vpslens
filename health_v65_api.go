@@ -30,6 +30,10 @@ type v65PanelState struct {
 }
 
 func (s *server) v65FullHealthAPI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("node") {
+		w.WriteHeader(400)
+		return
+	}
 	p := s.fullHealth
 	configured := p != nil && p.worker != nil && p.lifetime != nil && p.prepare != nil && p.checkReady != nil && p.budget > 0 && p.budget <= v65TrialMax
 	ready := configured && p.lifetime.Err() == nil && p.checkReady()
