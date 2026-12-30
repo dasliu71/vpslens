@@ -31,11 +31,12 @@ def bgp(at,a):
             states[o]=v if v in ("valid","invalid_asn","invalid_length","unknown","not-found","not_found") else "unconfirmed"
         except Exception:states[o]="unavailable"
     q=ripe("bgp-state",resource=str(p),rrcs="0,11,12")
-    paths=collections.Counter(tuple(int(i) for i in x["path"]) for x in q["bgp_state"] if x["target_prefix"]==str(p))
+    peers={str(x["source_id"]):[int(i) for i in x["path"]] for x in q["bgp_state"] if x["target_prefix"]==str(p)}
+    paths=collections.Counter(tuple(x) for x in peers.values())
     summary="; ".join("AS"+str(o)+" RPKI "+v for o,v in states.items())
     return record(at,f,"bgp","RIPE RIS","observed" if paths else "unconfirmed",summary,
                   origins=origins,paths=[{"path":list(path),"count":count} for path,count in paths.most_common(30)],
-                  observed_paths=sum(paths.values()),dataset_timestamp=str(q.get("timestamp",""))[:40])
+                  observed_paths=sum(paths.values()),dataset_timestamp=str(q.get("timestamp",""))[:40],_prefix=str(p),_peer_paths=peers)
 def risk(at,a):
     f=a.version;url="https://www.spamhaus.org/drop/drop_v6.json" if f==6 else "https://www.spamhaus.org/drop/drop_v4.json"
     rows=[json.loads(line) for line in fetch(url).splitlines() if line.strip()]
@@ -47,7 +48,17 @@ def risk(at,a):
     hit=any(a in n for n in nets)
     return record(at,f,"risk","Spamhaus DROP","listed" if hit else "not_listed",
                   "Listed in DROP" if hit else "Not listed in DROP; not a general reputation score",
-                  feed_timestamp=date,credit=copyright[:160],source=url)
+                  feed_timestamp=str(date)[:40],credit=copyright[:160],source=url)
+def geography(at,a):
+    fields="success,ip,country_code,region,city,connection"
+    j=json.loads(fetch("https://ipwho.is/"+str(a)+"?fields="+urllib.parse.quote(fields),limit=65536))
+    if not j.get("success") or ipaddress.ip_address(j["ip"])!=a:raise ValueError("IP mismatch")
+    connection=j.get("connection") or {}
+    asn=int(connection["asn"]) if connection.get("asn") else None
+    country=str(j.get("country_code",""))[:2]
+    city=str(j.get("city",""))[:60]
+    region=str(j.get("region",""))[:60]
+    return record(at,a.version,"geography","IPWhoIS","observed",f"{country} · {region} · {city}"+(f" · AS{asn}" if asn else "")+" · geolocation only; security fields not available on free endpoint")
 def tor(at,a):
     if a.version!=4:return record(at,6,"risk","Tor exit list","unavailable","IPv6 exit-list coverage not established")
     raw=fetch("https://check.torproject.org/torbulkexitlist").decode()
@@ -79,7 +90,7 @@ def forward(at,a,locations):
                 if h:
                     try:endpoint=ipaddress.ip_address(h[-1].get("resolvedAddress",""))==a
                     except ValueError:pass
-                result.append(record(at,a.version,"forward",f"{key[1]} AS{key[2]}","reached" if endpoint else "unconfirmed","Globalping ICMP; endpoint identity separately checked",hops=[{"ttl":idx+1,"ms":min((tm["rtt"] for tm in z.get("timings",[]) if isinstance(tm.get("rtt"),(float,int))),default=None)} for idx,z in enumerate(h)],measurement=mid))
+                result.append(record(at,a.version,"forward",f"{key[1]} AS{key[2]}","reached" if endpoint else "unconfirmed","Globalping ICMP; endpoint identity separately checked",hops=[{"ttl":idx+1,"ms":min((tm["rtt"] for tm in z.get("timings",[]) if isinstance(tm.get("rtt"),(float,int))),default=None)} for idx,z in enumerate(h)]))
             for p in batch:
                 if (p["country"],p["city"],p["asn"]) not in found:
                     result.append(record(at,a.version,"forward",f'{p["city"]} AS{p["asn"]}',"missing","No matching probe result"))
@@ -93,7 +104,7 @@ def collect(at,ips,locations):
         a=ipaddress.ip_address(s)
         if a not in local:
             result.append(record(at,a.version,"configuration","Local address","unavailable","Configured public address is not assigned to a local interface"));continue
-        for k,fn in (("bgp",bgp),("risk",risk),("tor",tor)):
+        for k,fn in (("bgp",bgp),("risk",risk),("tor",tor),("geography",geography)):
             try:result.append(fn(at,a))
             except (OSError,KeyError,ValueError,TypeError):result.append(record(at,a.version,k,k,"unavailable","External source unavailable"))
         result.extend(forward(at,a,locations))

@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
@@ -63,6 +64,15 @@ jobs:
           grep -Fx ./docs/network-health.md out/package-list.txt
           grep -Fx ./docs/full-health-preflight.md out/package-list.txt
           grep -Fx ./docs/health-catalog.example.json out/package-list.txt
+      - name: Rehearse 6.5.2 upgrade and rollback with isolated history
+        run: |
+          set -euo pipefail
+          old=$(mktemp -d)
+          git archive a051333a880391f3fd79b2110fbc6278708e6964 | tar -x -C "$old"
+          (cd "$old" && make ui && CC=musl-gcc make build)
+          python3 scripts/health_migration_test.py "$old/vpslens" ./vpslens
+          python3 scripts/full_health_rollback_test.py --base "$old/vpslens" --candidate ./vpslens
+          rm -rf "$old"
       - name: Exercise dashboard and offline demo
         if: matrix.arch == 'amd64'
         run: |

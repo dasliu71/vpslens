@@ -43,7 +43,7 @@ The network health entry below the probe table opens on-demand local checks, a 3
 
 ## Optional continuous network quality (6.6)
 
-[Configuration, methodology and limits](docs/quality.md). Add explicitly authorized dual-stack TCP/TLS targets and TCP MTR returns; opt into actual Globalping forward probes and RIPE RIS/RPKI, DROP and Tor evidence. Empty coverage and unavailable sources remain visible. Full-check agents can use their own private policy and storage over the authenticated HTTPS exchange.
+[Configuration, methodology and limits](docs/quality.md) · [Architecture, release and rollback process](docs/release-process.md). Add explicitly authorized dual-stack TCP/TLS targets and TCP MTR returns; opt into actual Globalping forward probes and RIPE RIS/RPKI, DROP and Tor evidence. Empty coverage and unavailable sources remain visible. Full-check agents can use their own private policy and storage over the authenticated HTTPS exchange.
 
 ## Hosting and privacy
 

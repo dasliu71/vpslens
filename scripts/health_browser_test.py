@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.goto(base)
         page.locator("input[type=password]").fill(Path(work, "vpslens.db.key").read_text().strip())
         page.locator("form button").click()
-        page.locator(".hostcard", has_text=peers[0]).click()
+        page.locator(".server", has_text=peers[0]).locator("button.node").click()
         page.get_by_role("button", name="网络质量体检 · 查看报告或选择项目 ›").click()
         page.get_by_role("button", name="选择体检项目").click()
         page.get_by_label(peers[1], exact=True).check()

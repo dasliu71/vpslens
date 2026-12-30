@@ -21,8 +21,11 @@ type qualityPoint struct {
 	TLSMS   *float64     `json:"tls_ms,omitempty"`
 	Reached bool         `json:"reached,omitempty"`
 	Hops    []qualityHop `json:"hops,omitempty"`
+	Clues   []string     `json:"clues,omitempty"`
 }
 type qualitySummary struct {
+	TLSP50   *float64 `json:"tls_p50,omitempty"`
+	TLSP95   *float64 `json:"tls_p95,omitempty"`
 	Planned  int      `json:"planned"`
 	Observed int      `json:"observed"`
 	Success  int      `json:"success"`
@@ -31,7 +34,12 @@ type qualitySummary struct {
 	P50      *float64 `json:"p50"`
 	P95      *float64 `json:"p95"`
 }
+type qualityDaily struct {
+	At int64 `json:"at"`
+	qualitySummary
+}
 type qualitySeries struct {
+	Daily      []qualityDaily  `json:"daily,omitempty"`
 	Label      string          `json:"label"`
 	Region     string          `json:"region"`
 	Carrier    string          `json:"carrier"`
@@ -46,6 +54,8 @@ type qualityPath struct {
 	Count int   `json:"count"`
 }
 type qualityExternal struct {
+	CommonPaths      *int          `json:"common_paths,omitempty"`
+	ChangedPaths     *int          `json:"changed_paths,omitempty"`
 	At               int64         `json:"at"`
 	Family           int           `json:"family"`
 	Kind             string        `json:"kind"`
@@ -56,10 +66,9 @@ type qualityExternal struct {
 	Paths            []qualityPath `json:"paths,omitempty"`
 	ObservedPaths    int           `json:"observed_paths,omitempty"`
 	DatasetTimestamp string        `json:"dataset_timestamp,omitempty"`
-	FeedTimestamp    any           `json:"feed_timestamp,omitempty"`
+	FeedTimestamp    string        `json:"feed_timestamp,omitempty"`
 	Credit           string        `json:"credit,omitempty"`
 	Source           string        `json:"source,omitempty"`
-	Measurement      string        `json:"measurement,omitempty"`
 	Hops             []qualityHop  `json:"hops,omitempty"`
 }
 type qualityHost struct {
@@ -78,6 +87,11 @@ func (s *server) qualitySnapshotAPI(w http.ResponseWriter, r *http.Request) {
 	path := s.cfg.QualitySnapshot
 	if path == "" {
 		w.WriteHeader(404)
+		return
+	}
+	pre, err := os.Lstat(path)
+	if err != nil || !pre.Mode().IsRegular() || pre.Size() > 2_000_000 {
+		w.WriteHeader(503)
 		return
 	}
 	f, err := os.Open(path)
@@ -104,7 +118,7 @@ func (s *server) qualitySnapshotAPI(w http.ResponseWriter, r *http.Request) {
 		External []qualityExternal `json:"external"`
 		Host     []qualityHost     `json:"host"`
 	}
-	if decode(bytes.NewReader(b), &v) != nil || v.Schema != 1 || v.At <= 0 || v.At > time.Now().Unix()+60 || len(v.Series)+len(v.Routes) > 186 || len(v.External) > 120 || len(v.Host) > 288 {
+	if decode(bytes.NewReader(b), &v) != nil || v.Schema != 1 || v.At <= 0 || v.At > time.Now().Unix()+60 || len(v.Series)+len(v.Routes) > 274 || len(v.External) > 120 || len(v.Host) > 288 {
 		w.WriteHeader(503)
 		return
 	}

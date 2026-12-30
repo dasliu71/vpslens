@@ -605,7 +605,7 @@ const detail = computed(() => hist.value?.Probe)
       :count="3"
     />
     <template v-else-if="page === 'fleet'"><Fleet :nodes="nodes" @choose="choose" @health="fleetHealth" /><button class="link" @click="goto('quality')">{{t('网络质量 · 证据工作台 ›','Network quality · evidence ›')}}</button></template>
-    <QualityWorkbench v-else-if="page === 'quality'" />
+    <template v-else-if="page === 'quality'"><button class="back link" @click="goto(nodes.length>1?'fleet':'single')">{{t('‹ 返回','‹ Back')}}</button><QualityWorkbench /></template>
     <Compare v-else-if="page === 'compare'" :nodes="nodes" />
     <template v-else>
       <button v-if="nodes.length > 1 && page !== 'traffic'" class="back link" @click="goto('fleet')">

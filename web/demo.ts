@@ -159,6 +159,8 @@ export function sample(path: string) {
           ],
         })),
       ).flat()
+    case '/api/quality-snapshot':
+      return {schema:1,at:now,series:[4,6].map((family,i)=>({label:'Synthetic target',region:'Example East',carrier:'Carrier A',family,kind:'tcp',generation:'demo-'+family,summary:{planned:288,observed:260-i*10,success:250-i*10,failed:10,missing:28+i*10,p50:143+i*12,p95:188+i*10},history:[{at:now,status:'ok',ms:144+i*12}]})),routes:[{label:'Synthetic target',region:'Example East',carrier:'Carrier A',family:4,kind:'route',generation:'demo-route',history:[{at:now,status:'unconfirmed',hops:[{ttl:1,asn:64500,ms:3.1,loss:0}]}]}],external:[{at:now,family:4,kind:'bgp',label:'Example RIS',status:'observed',summary:'Synthetic AS64500',paths:[{path:[64501,64500],count:1}],observed_paths:1}],host:[{at:now,steal:0.2,load:0.1}]}
     case '/api/health/full': {
       const run = {ID:'demo-network-check',Started:now-1800,Updated:now-1760,Ended:now-1760,Stage:3,Done:24,Total:24,Bytes:65536,State:'complete'}
       if (query.has('history')) return [{ID:run.ID,State:run.State,Started:run.Started,Ended:run.Ended,WireBytes:run.Bytes}]

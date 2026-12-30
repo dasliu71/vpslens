@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Optional local, low-rate quality collector. No default network targets."""
-import argparse, fcntl, hashlib, ipaddress, json, math, os, re
-import socket, sqlite3, ssl, subprocess, tempfile, time
+import argparse, concurrent.futures, fcntl, hashlib, ipaddress, json, math, os, re
+import socket, sqlite3, ssl, subprocess, tempfile, time, secrets, hmac
 from pathlib import Path
 from collections import Counter
 MAX_DB_PAGES=16384
@@ -15,7 +15,9 @@ def load(path):
         if not Path(c[k]).is_absolute(): raise ValueError("absolute local path required")
     if not 300<=c.get("interval",300)<=86400 or not 1<=c.get("retention_days",30)<=90: raise ValueError("invalid interval/retention")
     targets=c.get("targets",[])
-    if len(targets)>186: raise ValueError("too many targets")
+    if len(targets)>274: raise ValueError("too many targets")
+    counts=Counter(t.get("kind") for t in targets)
+    if counts["tcp"]>186 or counts["route"]>48 or counts["tls"]>40: raise ValueError("too many targets per measurement kind")
     ids=set()
     for t in targets:
         if set(t)-{"label","region","carrier","family","address","port","kind","authorization","tls_name"} or not t.get("authorization"):
@@ -37,8 +39,9 @@ def load(path):
     for l in loc:
         if set(l)!={"country","city","asn"} or not re.fullmatch(r"[A-Z]{2}",l["country"]) or not LABEL.fullmatch(l["city"]) or not isinstance(l["asn"],int) or not 0<l["asn"]<2**32: raise ValueError("invalid external probe location")
     return c
-def generation(t):
-    return hashlib.sha256(json.dumps({k:t[k] for k in ("label","region","carrier","family","address","port","kind")},sort_keys=True).encode()).hexdigest()[:16]
+def generation(t,interval,key):
+    content=json.dumps({k:t[k] for k in ("label","region","carrier","family","address","port","kind","tls_name") if k in t},sort_keys=True).encode()+str(interval).encode()
+    return hmac.new(key,content,hashlib.sha256).hexdigest()[:16]
 def probe(t):
     out={"status":"failed"}
     a=ipaddress.ip_address(t["address"])
@@ -51,7 +54,9 @@ def probe(t):
             def asn(h):
                 m=re.fullmatch(r"AS(\d+)",str(h.get("ASN","")))
                 return int(m.group(1)) if m else None
-            return {"status":"reached" if terminal else "unconfirmed","reached":terminal,"hops":[{"ttl":i+1,"asn":asn(h),"ms":h.get("Avg") if h.get("Loss%",100)<100 else None,"loss":h.get("Loss%")} for i,h in enumerate(hops[:28])]}
+            asns={asn(h) for h in hops}
+            clues=[name for num,name in ((4809,"CN2 AS4809"),(4134,"CT AS4134"),(9929,"CU AS9929"),(4837,"CU AS4837"),(58807,"CMIN2 AS58807"),(9808,"CMNET AS9808"),(58453,"CMI AS58453")) if num in asns]
+            return {"status":"reached" if terminal else "unconfirmed","reached":terminal,"clues":clues,"hops":[{"ttl":i+1,"asn":asn(h),"ms":h.get("Avg") if h.get("Loss%",100)<100 else None,"loss":h.get("Loss%")} for i,h in enumerate(hops[:28])]}
         fam=socket.AF_INET if a.version==4 else socket.AF_INET6
         with socket.socket(fam,socket.SOCK_STREAM) as sock:
             sock.settimeout(2);start=time.monotonic();sock.connect((str(a),t["port"]))
@@ -66,12 +71,16 @@ def probe(t):
     return out
 def summarize(rows,planned):
     values=sorted(r["ms"] for r in rows if r.get("status")=="ok" and isinstance(r.get("ms"),(int,float)))
-    return {"planned":planned,"observed":len(rows),"success":len(values),
+    result={"planned":planned,"observed":len(rows),"success":len(values),
             "failed":sum(r.get("status")=="failed" for r in rows),
             "missing":max(0,planned-len(rows)),
             "p50":values[math.ceil(len(values)*.5)-1] if values else None,
             "p95":values[math.ceil(len(values)*.95)-1] if values else None}
+    tls=sorted(r["tls_ms"] for r in rows if r.get("status")=="ok" and isinstance(r.get("tls_ms"),(int,float)))
+    if tls:result.update(tls_p50=tls[math.ceil(len(tls)*.5)-1],tls_p95=tls[math.ceil(len(tls)*.95)-1])
+    return result
 def host_sample(db,now):
+    if db.execute("select 1 from host where t=?",(now,)).fetchone():return
     try:
         cpu=[int(x) for x in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
         prev=db.execute("select body from host order by t desc limit 1").fetchone()
@@ -81,11 +90,11 @@ def host_sample(db,now):
             if dt>0 and cpu[7]>=old[7]:steal=round((cpu[7]-old[7])*100/dt,3)
         db.execute("insert or replace into host values(?,?)",(now,json.dumps({"ticks":cpu,"steal":steal,"load":os.getloadavg()[0]})))
     except (OSError,ValueError,IndexError):pass
-def save_snapshot(c,db,now):
+def save_snapshot(c,db,now,key):
     interval=c.get("interval",300); start=now-86400+interval
     result={"schema":1,"at":now,"series":[],"routes":[],"external":[],"host":[dict(at=ts,steal=r.get("steal"),load=r.get("load")) for ts,b in db.execute("select t,body from host where t>=? order by t",(start,)) for r in [json.loads(b)]]}
     for t in c.get("targets",[]):
-        gen=generation(t)
+        gen=generation(t,interval,key)
         rows=[(ts,json.loads(body)) for ts,body in db.execute("select t,body from samples where generation=? and t>=? and t<=? order by t",(gen,start,now))]
         meta={k:t[k] for k in ("label","region","carrier","family","kind")}
         meta["generation"]=gen
@@ -94,8 +103,8 @@ def save_snapshot(c,db,now):
         # A generation history starts at the first planned slot, never before.
         first=db.execute("select first from generations where id=?",(gen,)).fetchone()[0]
         planned=max(0,(now-max(start,first))//interval+1)
-        result["series"].append(dict(meta,summary=summarize([r for _,r in rows],planned),history=[dict(at=ts,**r) for ts,r in rows]))
-    result["external"]=[json.loads(r[0]) for r in db.execute("select body from external order by t desc limit 120")]
+        result["series"].append(dict(meta,summary=summarize([r for _,r in rows],planned),history=[dict(at=ts,**r) for ts,r in rows[-48:]],daily=[dict(at=ts,**json.loads(body)) for ts,body in db.execute("select day,body from daily where generation=? order by day desc limit 30",(gen,))]))
+    result["external"]=[{k:v for k,v in json.loads(r[0]).items() if not k.startswith("_")} for r in db.execute("select body from external order by t desc limit 120")]
     raw=json.dumps(result,separators=(",",":"),allow_nan=False).encode()
     if len(raw)>MAX_SNAPSHOT: raise ValueError("snapshot exceeds size limit")
     path=Path(c["snapshot"])
@@ -113,32 +122,68 @@ def run(c):
     db=sqlite3.connect(c["database"],timeout=1)
     try:
         db.execute("pragma max_page_count="+str(MAX_DB_PAGES))
-        db.executescript("create table if not exists samples(t integer,generation text,body text,primary key(t,generation));create table if not exists generations(id text primary key,first integer);create table if not exists external(t integer,body text);create table if not exists host(t integer primary key,body text);")
+        db.executescript("create table if not exists samples(t integer,generation text,body text,primary key(t,generation));create table if not exists generations(id text primary key,first integer);create table if not exists external(t integer,body text);create table if not exists host(t integer primary key,body text);create table if not exists metadata(name text primary key,value blob not null);create table if not exists daily(day integer,generation text,body text,primary key(day,generation));")
+        with db:db.execute("insert or ignore into metadata values(?,?)",("generation-key",secrets.token_bytes(32)))
+        key=db.execute("select value from metadata where name=?",("generation-key",)).fetchone()[0]
         started=time.monotonic()
         with db:
             db.execute("delete from external where t<?",(now-30*86400,))
             db.execute("delete from host where t<?",(now-c.get("retention_days",30)*86400,))
             host_sample(db,now)
-            db.execute("delete from samples where t<?",(now-c.get("retention_days",30)*86400,))
+            # Keep exact daily percentiles computed from raw slots; never average
+            # percentile values. The raw retention adapts to the configured catalog.
+            today=now//86400*86400
+            for t in c.get("targets",[]):
+                if t["kind"]=="route":continue
+                gen=generation(t,interval,key)
+                first=db.execute("select first from generations where id=?",(gen,)).fetchone()
+                if not first:continue
+                day=today-86400
+                if day+86400<=first[0] or db.execute("select 1 from daily where generation=? and day=?",(gen,day)).fetchone():continue
+                begin=max(day,first[0]); planned=(today-1-begin)//interval+1
+                rows=[json.loads(r[0]) for r in db.execute("select body from samples where generation=? and t>=? and t<?",(gen,day,today))]
+                # If interval is not a divisor of 86400, count exact aligned slots.
+                planned=max(0,(today-1)//interval-(begin+interval-1)//interval+1)
+                db.execute("insert into daily values(?,?,?)",(day,gen,json.dumps(summarize(rows,planned))))
+            raw_days=min(c.get("retention_days",30),max(2,32_000_000//max(1,len(c.get("targets",[]))*(86400//interval)*200)))
+            db.execute("delete from samples where t<?",(now-raw_days*86400,))
+            db.execute("delete from daily where day<?",(now-c.get("retention_days",30)*86400,))
             targets=c.get("targets",[])
-            # Rotate starting position so a tight elapsed-time budget cannot starve the same targets.
+            # Rotate to prevent starvation; route probes have a per-hour limit.
             offset=(now//interval)%max(1,len(targets))
+            pending=[];routes=[]
             for t in targets[offset:]+targets[:offset]:
-                gen=generation(t);db.execute("insert or ignore into generations values(?,?)",(gen,now))
+                gen=generation(t,interval,key);db.execute("insert or ignore into generations values(?,?)",(gen,now))
                 if db.execute("select 1 from samples where t=? and generation=?",(now,gen)).fetchone():continue
-                # At most one path trace per configured target per hour.
-                if t["kind"]=="route" and db.execute("select 1 from samples where generation=? and t>?",(gen,now-3600)).fetchone():continue
-                if os.getloadavg()[0]>1.5 or time.monotonic()-started>min(120,interval/2):continue
-                r=probe(t)
-                db.execute("insert into samples values(?,?,?)",(now,gen,json.dumps(r,allow_nan=False)))
+                if t["kind"]=="route":
+                    if not db.execute("select 1 from samples where generation=? and t>?",(gen,now-3600)).fetchone():routes.append((t,gen))
+                else:pending.append((t,gen))
+            # Bounded concurrency: at most four TCP/TLS connections, or two
+            # low-frequency route traces, per batch. Stop issuing new requests
+            # when busy or when elapsed budget is exhausted; missing is explicit.
+            def work(items,limit):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=limit) as pool:
+                    for i in range(0,len(items),limit):
+                        if os.getloadavg()[0]>1.5 or time.monotonic()-started>min(120,interval/2):break
+                        batch=items[i:i+limit]
+                        for (_,gen),r in zip(batch,pool.map(probe,[t for t,_ in batch])):
+                            db.execute("insert into samples values(?,?,?)",(now,gen,json.dumps(r,allow_nan=False)))
+            work(routes[:2],2)
+            work(pending,4)
             db.execute("delete from generations where id not in (select distinct generation from samples) and first<?",(now-c.get("retention_days",30)*86400,))
-        save_snapshot(c,db,now)
+        save_snapshot(c,db,now,key)
         if c.get("external_lookups") and not db.execute("select 1 from external where t>=?",(now-86400,)).fetchone():
             from external import collect
             with db:
                 for r in collect(now,c.get("own_ips",[]),c.get("forward_locations",[])):
+                    if r.get("kind")=="bgp" and r.get("_peer_paths"):
+                        prev=next((x for row in db.execute("select body from external order by t desc limit 120") for x in [json.loads(row[0])] if x.get("kind")=="bgp" and x.get("_prefix")==r.get("_prefix") and x.get("_peer_paths")),None)
+                        if prev:
+                            common=set(r["_peer_paths"]) & set(prev["_peer_paths"])
+                            r["common_paths"]=len(common)
+                            r["changed_paths"]=sum(r["_peer_paths"][p]!=prev["_peer_paths"][p] for p in common)
                     db.execute("insert into external values(?,?)",(now,json.dumps(r)))
-            save_snapshot(c,db,now)
+            save_snapshot(c,db,now,key)
     finally:
         db.close();lock.close()
 if __name__=="__main__":

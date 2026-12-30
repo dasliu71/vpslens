@@ -19,6 +19,10 @@ type Row = {
   Failed: number
   Median: number | null
   P95: number | null
+  Planned?: number
+  Paired?: number
+  PairedMedian?: number | null
+  PairedP95?: number | null
   Trend: (number | null)[]
 }
 const keys = computed(() => Array.from(new Set(p.nodes.flatMap((n) => Object.keys(n.Probes ?? {})))).sort((a,b)=>orderNet(a)-orderNet(b)))
@@ -99,12 +103,13 @@ const sorted = computed(() => {
     .map((r, i) => ({
       ...r,
       tone: colors[i % 6],
-      qualified: sameTarget.value && r.N >= target && r.N - r.Failed >= 30,
+      qualified: sameTarget.value && r.N >= target && r.N - r.Failed >= 30 && (!metric.value.includes('/') || demo || ((r.Paired??0)>=target && (r.Paired??0)>=30)),
+      rankP95: !demo && metric.value.includes('/') ? r.PairedP95 : r.P95,
     }))
     .sort(
       (a, b) =>
         Number(b.qualified) - Number(a.qualified) ||
-        (a.qualified && b.qualified ? (a.P95 ?? Infinity) - (b.P95 ?? Infinity) : 0),
+        (a.qualified && b.qualified ? (a.rankP95 ?? Infinity) - (b.rankP95 ?? Infinity) : 0),
     )
 })
 const maxVal = computed(() => Math.max(0.1, ...rows.value.flatMap((r) => r.Trend.map((x) => x ?? 0))))
@@ -205,13 +210,13 @@ function line(r: Row) {
     <div class="comprow" v-for="r in sorted" :key="r.Node">
       <span
         ><svg width="9" height="9"><circle cx="4.5" cy="4.5" r="4" :fill="r.tone" /></svg> {{ r.Node
-        }}<small>{{ r.N }}{{ tr(' 次') }}{{ r.qualified ? '' : tr(' · 不排名') }}</small></span
+        }}<small>{{ r.N }}{{ tr(' 次') }}<template v-if="!demo && metric.includes('/')"> · {{tt('共同成功','Paired success')}} {{r.Paired??0}}/{{r.Planned??0}}</template>{{ r.qualified ? '' : tr(' · 不排名') }}</small></span
       >
       <b>{{ val(r.Median) }}</b><b>{{ val(r.P95) }}</b
       ><b>{{ r.N && metric.includes('/') ? val((100 * r.Failed) / r.N, 2) + '%' : '—' }}</b>
     </div>
     <p>
-      {{ tr('单位 ') }}{{ unit
+      <template v-if="!demo && metric.includes('/')">{{tt('排名仅使用共同成功分钟；未排名行展示单机统计。覆盖率分母为完整计划窗口。','Ranking uses common successful minutes; unranked rows show independent statistics. Coverage denominator is the full planned window.')}}</template> {{ tr('单位 ') }}{{ unit
       }}{{
         tr(
           '。按 P95 从低到高排列，覆盖不足 80% 或有效样本不足 30 次不排名。同名目标仅在当前配置地址一致时排名，换目标请改名。晚高峰只纳入北京时间 20:00 至 23:00 前的样本。',

@@ -98,4 +98,4 @@ make
 
 ## 可选持续网络质量工作台（6.6）
 
-[配置、统计口径与限制](docs/quality.md)。本机独立采集器支持授权双栈 TCP/TLS、TCP MTR 回程、可选 Globalping 真实去程、RIPE RIS/RPKI、DROP 和 Tor 证据；公开版本不自带私人或未经授权的端点。外部缺测不替代为本机数据。远端完整体检通过独立节点身份、HTTPS 长轮询及本机私有策略。
+[配置、统计口径与限制](docs/quality.md) · [架构、发行与回退流程](docs/release-process.md)。本机独立采集器支持授权双栈 TCP/TLS、TCP MTR 回程、可选 Globalping 真实去程、RIPE RIS/RPKI、DROP 和 Tor 证据；公开版本不自带私人或未经授权的端点。外部缺测不替代为本机数据。远端完整体检通过独立节点身份、HTTPS 长轮询及本机私有策略。

@@ -51,10 +51,10 @@ with sync_playwright() as pw:
             assert 'Aurora' in top.inner_text()
             if i==2: assert '25920' in page.locator('.compare').inner_text()
         page.locator('.bottom button').first.click()
-        page.wait_for_selector('.fleetgrid .hostcard')
+        page.wait_for_selector('.fleetgrid .server')
         if '--screenshots' in sys.argv:
             page.screenshot(path='docs/'+lang[:2]+'-fleet.png')
-        page.locator('.fleetgrid .hostcard button').first.click()
+        page.locator('.fleetgrid .server button.node').first.click()
         page.wait_for_selector('.probe')
         assert page.locator('.probe').count()==4
         assert page.locator('.local button').count()==0

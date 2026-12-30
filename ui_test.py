@@ -35,7 +35,7 @@ def test():
                 page.goto(base)
                 page.locator('input[type=password]').fill(login)
                 page.locator('form button').click()
-                page.locator('.hostcard',has_text='开发测试').click()
+                page.locator('.server',has_text='开发测试').locator('button.node').click()
                 page.wait_for_selector('.probe')
                 assert '连接失败' in page.locator('.network').inner_text()
                 assert '近 24 小时' in page.locator('.legend').inner_text()
@@ -75,10 +75,10 @@ def test():
                         if idx==0:route['Alternate']='icmp-reached'
                         db.execute('insert or replace into traces values(?,?,?,?,?)',(node,label,end,route['Path'],json.dumps(route)))
                 page.reload()
-                page.wait_for_selector('.hostcard')
+                page.wait_for_selector('.server')
                 page.wait_for_timeout(350)
                 page.screenshot(path='screenshots/04_多机总览_模拟数据.png',full_page=True)
-                page.locator('.hostcard',has_text=node).click()
+                page.locator('.server',has_text=node).locator('button.node').click()
                 page.locator('h1 select').select_option(label=node)
                 page.wait_for_selector('.probe .spark')
                 assert page.locator('.probe .spark').count()==3 and page.locator('.probe',has_text='TCP').count()==1
@@ -137,14 +137,14 @@ def test():
                 page.screenshot(path='screenshots/03_异常深色_模拟数据.png',full_page=True)
                 page.unroute('**/api/live')
                 page.reload()
-                page.locator('.hostcard',has_text='开发测试').click()
+                page.locator('.server',has_text='开发测试').locator('button.node').click()
                 page.wait_for_timeout(150)
                 assert '示例' not in page.locator('body').inner_text()
                 page.locator('.bottom button',has_text='对比').click()
                 page.wait_for_selector('.comprow')
                 page.locator('.compare input').check()
                 page.locator('.bottom button',has_text='总览').click()
-                page.locator('.hostcard',has_text='开发测试').click()
+                page.locator('.server',has_text='开发测试').locator('button.node').click()
                 page.locator('.flow button').click()
                 # Some test environments expose only loopback. A missing counter must
                 # reject a calibration instead of silently creating a bogus baseline.
