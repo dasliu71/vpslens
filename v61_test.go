@@ -69,6 +69,22 @@ func TestCalibrationLiveAndRollover(t *testing.T) {
 	n.At = now - 30
 	s.nodes["n"] = n
 	post(fmt.Sprintf(`{"From":%d,"GB":1}`, from), 409)
+	n.At = time.Now().Unix()
+	for _, missing := range []string{"tx", "rx"} {
+		n.Live = Values{"tx": number(5), "rx": number(6)}
+		delete(n.Live, missing)
+		s.nodes["n"] = n
+		post(fmt.Sprintf(`{"From":%d,"GB":1}`, from), 409)
+		if s.list(now)[0].Usage.Calibration != nil {
+			t.Fatal("rejected calibration saved")
+		}
+	}
+	n.Live = Values{"tx": number(5), "rx": number(6)}
+	s.nodes["n"] = n
+	post(fmt.Sprintf(`{"From":%d,"GB":0}`, from), 204)
+	if c := s.list(now)[0].Usage.Calibration; c == nil || c.Bytes != 0 {
+		t.Fatal("zero calibration not persisted")
+	}
 }
 
 func TestTransitEvidence(t *testing.T) {

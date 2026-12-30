@@ -146,16 +146,20 @@ def test():
                 page.locator('.bottom button',has_text='总览').click()
                 page.locator('.server',has_text='开发测试').locator('button.node').click()
                 page.locator('.flow button').click()
-                # Some test environments expose only loopback. A missing counter must
-                # reject a calibration instead of silently creating a bogus baseline.
+                # A sample can become stale or counters can become unavailable between
+                # the click and the next /api/live request. The UI must never show a
+                # rejected calibration as saved. The backend's exact admission guards
+                # (missing counters, stale sample and billing window) are unit-tested.
                 for reading in ('17.25','0'):
                     page.locator('form.cal input').fill(reading)
+                    before=next(n for n in page.request.get(base+'/api/live').json() if n['Name']=='开发测试')
                     with page.expect_response(lambda r:'/api/calibrate?' in r.url) as resp:
                         page.locator('form.cal .primary').click()
-                    assert resp.value.request.post_data_json['GB']==float(reading)
-                    local=page.request.get(base+'/api/live').json()[0]
+                    posted=resp.value.request.post_data_json
+                    assert posted['GB']==float(reading)
+                    local=next(n for n in page.request.get(base+'/api/live').json() if n['Name']=='开发测试')
+                    assert posted['From'] in (before['Usage']['From'],local['Usage']['From'])
                     if resp.value.status==409:
-                        assert local['Live'].get('tx') is None or local['Live'].get('rx') is None
                         assert not local['Usage'].get('Calibration')
                         errors[:]=[e for e in errors if '409' not in e]
                         page.locator('.cal',has_text='校准失败').wait_for()
