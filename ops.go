@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -132,14 +133,21 @@ func (s *server) watch(ctx context.Context) {
 }
 
 type Comparison struct {
-	Node        string
-	N, Failed   int
-	Median, P95 *float64
-	Trend       [48]*float64
+	Node                    string
+	N, Failed               int
+	Median, P95             *float64
+	Trend                   [48]*float64
+	Planned                 int
+	Paired                  int
+	PairedMedian, PairedP95 *float64
 }
 
 func compare(db *sql.DB, id, key string, now, days int64, peak bool) (c Comparison, e error) {
 	c.Node = id
+	c.Planned = int(days) * 1440
+	if peak {
+		c.Planned = int(days) * 180
+	}
 	end := now / 60 * 60
 	start := end - days*day
 	rows, e := db.Query("SELECT stamp,total,valid FROM samples WHERE node=? AND series=? AND span=60 AND stamp>? AND stamp<=?", id, key, start, end)
@@ -183,6 +191,80 @@ func compare(db *sql.DB, id, key string, now, days int64, peak bool) (c Comparis
 	}
 	return c, rows.Err()
 }
+
+// Match successful minutes for a comparable set, while retaining the full
+// planned denominator. The per-node independent summaries remain visible.
+func pairComparisons(db *sql.DB, list []Comparison, nodes []Node, key string, now, days int64, peak bool) error {
+	if !validKey(key) {
+		return nil
+	}
+	fingerprints := map[string]string{}
+	for _, n := range nodes {
+		fingerprints[n.Name] = n.Info.Targets[key]
+	}
+	var group []int
+	var fingerprint string
+	for i, r := range list {
+		if r.N*5 < r.Planned*4 || r.N-r.Failed < 30 {
+			continue
+		}
+		f := fingerprints[r.Node]
+		if f == "" {
+			continue
+		}
+		if fingerprint == "" {
+			fingerprint = f
+		}
+		if f != fingerprint {
+			return nil
+		}
+		group = append(group, i)
+	}
+	if len(group) < 2 || len(group) > 8 {
+		return nil
+	}
+	end := now / 60 * 60
+	start := end - days*day
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(group)), ",")
+	args := []any{key, start, end}
+	for _, i := range group {
+		args = append(args, list[i].Node)
+	}
+	args = append(args, len(group))
+	filter := ""
+	if peak {
+		filter = " AND ((stamp/3600+8)%24)>=20 AND ((stamp/3600+8)%24)<23"
+	}
+	query := "WITH common AS (SELECT stamp FROM samples WHERE series=? AND span=60 AND stamp>? AND stamp<=? AND valid>0 AND node IN (" + placeholders + ")" + filter + " GROUP BY stamp HAVING COUNT(*)=?) SELECT total FROM samples WHERE node=? AND series=? AND span=60 AND stamp IN (SELECT stamp FROM common) ORDER BY total"
+	for _, i := range group {
+		aa := append(append([]any{}, args...), list[i].Node, key)
+		rows, e := db.Query(query, aa...)
+		if e != nil {
+			return e
+		}
+		values := []float64{}
+		for rows.Next() {
+			var v float64
+			if e = rows.Scan(&v); e != nil {
+				rows.Close()
+				return e
+			}
+			values = append(values, v)
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		r := &list[i]
+		r.Paired = len(values)
+		if len(values) > 0 {
+			r.PairedMedian = number((values[(len(values)-1)/2] + values[len(values)/2]) / 2)
+			r.PairedP95 = number(values[int(math.Ceil(.95*float64(len(values))))-1])
+		}
+	}
+	return nil
+}
 func (s *server) compareAPI(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	days, _ := strconv.ParseInt(q.Get("days"), 10, 64)
@@ -193,7 +275,8 @@ func (s *server) compareAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().Unix()
 	list := []Comparison{}
-	for _, n := range s.list(now) {
+	nodes := s.list(now)
+	for _, n := range nodes {
 		if r.Context().Err() != nil {
 			return
 		}
@@ -203,6 +286,10 @@ func (s *server) compareAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		list = append(list, row)
+	}
+	if e := pairComparisons(s.db, list, nodes, key, now, days, q.Get("peak") == "1"); e != nil {
+		w.WriteHeader(500)
+		return
 	}
 	jsonOut(w, list)
 }

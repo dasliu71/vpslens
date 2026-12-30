@@ -41,6 +41,10 @@ For evening use, try Birch first. Switch to 30 days and Cedar stays visible but 
 
 The network health entry below the probe table opens on-demand local checks, a 31 × 3 optional catalog matrix, and independent report history. [Configuration and limits](docs/network-health.md). No national endpoints or external services are enabled by default.
 
+## Optional continuous network quality (6.6)
+
+[Configuration, methodology and limits](docs/quality.md) · [Architecture, release and rollback process](docs/release-process.md). Add explicitly authorized dual-stack TCP/TLS targets and TCP MTR returns; opt into actual Globalping forward probes and RIPE RIS/RPKI, DROP and Tor evidence. Empty coverage and unavailable sources remain visible. Full-check agents can use their own private policy and storage over the authenticated HTTPS exchange.
+
 ## Hosting and privacy
 
 - Mobile layout with [dark mode](docs/en-dark.png). One Go binary embeds Vue and SQLite. No Docker required. Add agents only for additional hosts.
@@ -97,3 +101,14 @@ make
 Issues and contributions are welcome in English and Chinese. Start with the [roadmap](docs/roadmap.md) and [contribution guide](CONTRIBUTING.md). Use synthetic data in reports.
 
 Apache-2.0 for project code. [Third-party notices](NOTICE) · [ASN data attribution](licenses/IPtoASN.txt).
+
+### 6.6 dashboard screenshots
+
+Captured from the isolated browser acceptance tests using only synthetic nodes and measurements. These illustrate the responsive dashboard, not actual network results.
+
+| View | Mobile | Desktop |
+|---|---|---|
+| Fleet | [390px](docs/v66-fleet-390.png) | [1366px](docs/v66-fleet-1366.png) |
+| Comparison | [390px](docs/v66-compare-390.png) | [1366px](docs/v66-compare-1366.png) |
+| Quality workbench | [390px](docs/v66-quality-390.png) | [1366px](docs/v66-quality-1366.png) |
+

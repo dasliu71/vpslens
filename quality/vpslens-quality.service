@@ -1,0 +1,26 @@
+[Unit]
+Description=VPSLens optional authorized quality collector
+After=network-online.target
+[Service]
+Type=oneshot
+User=vpslens-quality
+Group=vpslens-quality
+StateDirectory=vpslens-quality
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/vpslens-quality
+ExecStart=/usr/bin/python3 /opt/vpslens-quality/collect.py /etc/vpslens-quality/quality.json
+Nice=15
+CPUQuota=15%
+MemoryMax=128M
+TimeoutStartSec=420
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# TCP MTR may be unavailable under this least-privilege profile. Do not silently
+# grant raw-socket privileges. Separate explicit administrator preflight required.
+CapabilityBoundingSet=

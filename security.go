@@ -205,7 +205,7 @@ func (s *server) gate(next http.Handler) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if path != "/api/report" && path != "/api/health-agent" {
+		if path != "/api/report" && path != "/api/health-agent" && path != "/api/full-agent" {
 			if origin := r.Header.Get("Origin"); origin != "" && r.Method != "GET" && r.Method != "HEAD" {
 				allowed := s.cfg.PanelOrigin
 				if allowed == "" {

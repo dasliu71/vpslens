@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "targets": [],
+  "interval": 300,
+  "retention_days": 30,
+  "database": "/var/lib/vpslens-quality/quality.sqlite",
+  "snapshot": "/var/lib/vpslens-quality/snapshot.json",
+  "own_ips": [],
+  "external_lookups": false,
+  "forward_locations": []
+}

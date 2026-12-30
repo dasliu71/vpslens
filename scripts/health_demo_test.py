@@ -18,7 +18,7 @@ with sync_playwright() as p:
             card.get_by_role("button", name="最新报告").click()
             card.get_by_role("table",name="四地延迟与回程推断").wait_for()
             page.goto(source + "#health")
-            page.get_by_role("heading", name="网络体检").wait_for()
+            page.get_by_role("heading", name="专项体检").wait_for()
             assert page.locator("tbody tr").count() == 31
             assert page.locator("tbody td").count() == 93
             assert page.get_by_text("仅为模拟数据，不发送探测。").is_visible()
@@ -40,7 +40,7 @@ with sync_playwright() as p:
         card.get_by_role("button",name="Share report",exact=True).click()
         assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
         page.goto(source + "#health")
-        page.get_by_role("heading", name="Network health").wait_for()
+        page.get_by_role("heading", name="Additional checks").wait_for()
         assert page.locator("tbody td").count() == 93
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         page.close()

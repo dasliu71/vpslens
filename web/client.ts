@@ -2,6 +2,7 @@ import { sample } from './demo'
 export const demo = __DEMO__
 import { tr, language, changeLanguage, eventText } from './language'
 export type Device = {
+  FullMode?: 'hub'|'remote'
   Name: string
   Uptime: number
   At: number

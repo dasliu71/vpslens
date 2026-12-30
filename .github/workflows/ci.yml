@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
@@ -45,6 +46,8 @@ jobs:
       - name: Test data, access, and monitoring
         run: |
           make test
+          python3 -m unittest discover -s quality -v
+          bash -n deploy/upgrade.sh
           go test -race -count=1 -tags 'netgo osusergo sqlite_omit_load_extension' ./...
           LONG_TEST=1 go test -count=1 -tags 'netgo osusergo sqlite_omit_load_extension' ./...
       - name: Build and verify native executable
@@ -61,6 +64,15 @@ jobs:
           grep -Fx ./docs/network-health.md out/package-list.txt
           grep -Fx ./docs/full-health-preflight.md out/package-list.txt
           grep -Fx ./docs/health-catalog.example.json out/package-list.txt
+      - name: Rehearse 6.5.2 upgrade and rollback with isolated history
+        run: |
+          set -euo pipefail
+          old=$(mktemp -d)
+          git archive a051333a880391f3fd79b2110fbc6278708e6964 | tar -x -C "$old"
+          (cd "$old" && make ui && CC=musl-gcc make build)
+          python3 scripts/health_migration_test.py "$old/vpslens" ./vpslens
+          python3 scripts/full_health_rollback_test.py --base "$old/vpslens" --candidate ./vpslens
+          rm -rf "$old"
       - name: Exercise dashboard and offline demo
         if: matrix.arch == 'amd64'
         run: |
@@ -68,11 +80,23 @@ jobs:
           python3 -m venv out/venv
           out/venv/bin/pip install playwright==1.62.0
           out/venv/bin/playwright install --with-deps chromium
-          out/venv/bin/python ui_test.py
-          out/venv/bin/python scripts/demo_test.py
-          out/venv/bin/python scripts/health_browser_test.py
-          out/venv/bin/python scripts/health_demo_test.py
-          out/venv/bin/python scripts/full_health_ui_test.py
+          status=0
+          for test in ui_test.py scripts/demo_test.py scripts/health_browser_test.py scripts/health_demo_test.py scripts/full_health_ui_test.py scripts/remote_full_ui_test.py scripts/three_node_ui_test.py; do
+            echo "::group::$test"
+            out/venv/bin/python "$test" || status=1
+            echo "::endgroup::"
+          done
+          out/venv/bin/python scripts/quality_ui_test.py --screenshots out/quality-screens || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.arch == 'amd64'
+        with:
+          name: synthetic-ui-screens
+          if-no-files-found: error
+          path: |
+            out/three-node-screens/*.png
+            out/quality-screens/*.png
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}

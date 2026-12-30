@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.6.0 · Multi-node full checks and opt-in quality evidence / 多机完整体检与可选持续质量证据
+
+- Add authenticated HTTPS remote full checks and node-specific history, bounded requests, timeouts and local approval policy.
+- Generalize three-node layouts and plan metadata; no provider-specific quota override.
+- Add optional independent network-quality collector, bounded redacted snapshot, domestic and international TCP/TLS, route/BGP/RPKI and limited risk evidence. No default external probes.
+- Include portable configuration, methodology, test fixtures and standard-install upgrade helper.
+- External coverage and unimplemented features are explicitly documented in docs/quality.md.
+
 ## 6.5.2 · Four-region latest report / 四地简版最新报告
 
 - Present Beijing, Shanghai, Jiangxi and Guangdong latency and inferred routes in one mobile-friendly latest-report table. Keep the underlying probes, history and detailed evidence unchanged.

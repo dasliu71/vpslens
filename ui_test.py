@@ -35,7 +35,7 @@ def test():
                 page.goto(base)
                 page.locator('input[type=password]').fill(login)
                 page.locator('form button').click()
-                page.locator('.hostcard',has_text='开发测试').click()
+                page.locator('.server',has_text='开发测试').locator('button.node').click()
                 page.wait_for_selector('.probe')
                 assert '连接失败' in page.locator('.network').inner_text()
                 assert '近 24 小时' in page.locator('.legend').inner_text()
@@ -75,10 +75,10 @@ def test():
                         if idx==0:route['Alternate']='icmp-reached'
                         db.execute('insert or replace into traces values(?,?,?,?,?)',(node,label,end,route['Path'],json.dumps(route)))
                 page.reload()
-                page.wait_for_selector('.hostcard')
+                page.wait_for_selector('.server')
                 page.wait_for_timeout(350)
                 page.screenshot(path='screenshots/04_多机总览_模拟数据.png',full_page=True)
-                page.locator('.hostcard',has_text=node).click()
+                page.locator('.server',has_text=node).locator('button.node').click()
                 page.locator('h1 select').select_option(label=node)
                 page.wait_for_selector('.probe .spark')
                 assert page.locator('.probe .spark').count()==3 and page.locator('.probe',has_text='TCP').count()==1
@@ -137,25 +137,29 @@ def test():
                 page.screenshot(path='screenshots/03_异常深色_模拟数据.png',full_page=True)
                 page.unroute('**/api/live')
                 page.reload()
-                page.locator('.hostcard',has_text='开发测试').click()
+                page.locator('.server',has_text='开发测试').locator('button.node').click()
                 page.wait_for_timeout(150)
                 assert '示例' not in page.locator('body').inner_text()
                 page.locator('.bottom button',has_text='对比').click()
                 page.wait_for_selector('.comprow')
                 page.locator('.compare input').check()
                 page.locator('.bottom button',has_text='总览').click()
-                page.locator('.hostcard',has_text='开发测试').click()
+                page.locator('.server',has_text='开发测试').locator('button.node').click()
                 page.locator('.flow button').click()
-                # Some test environments expose only loopback. A missing counter must
-                # reject a calibration instead of silently creating a bogus baseline.
+                # A sample can become stale or counters can become unavailable between
+                # the click and the next /api/live request. The UI must never show a
+                # rejected calibration as saved. The backend's exact admission guards
+                # (missing counters, stale sample and billing window) are unit-tested.
                 for reading in ('17.25','0'):
                     page.locator('form.cal input').fill(reading)
+                    before=next(n for n in page.request.get(base+'/api/live').json() if n['Name']=='开发测试')
                     with page.expect_response(lambda r:'/api/calibrate?' in r.url) as resp:
                         page.locator('form.cal .primary').click()
-                    assert resp.value.request.post_data_json['GB']==float(reading)
-                    local=page.request.get(base+'/api/live').json()[0]
+                    posted=resp.value.request.post_data_json
+                    assert posted['GB']==float(reading)
+                    local=next(n for n in page.request.get(base+'/api/live').json() if n['Name']=='开发测试')
+                    assert posted['From'] in (before['Usage']['From'],local['Usage']['From'])
                     if resp.value.status==409:
-                        assert local['Live'].get('tx') is None or local['Live'].get('rx') is None
                         assert not local['Usage'].get('Calibration')
                         errors[:]=[e for e in errors if '409' not in e]
                         page.locator('.cal',has_text='校准失败').wait_for()

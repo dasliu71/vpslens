@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isBackup, size, orderNet, latency, estimate } from "./fleet-ui"
 import { tr, language, changeLanguage, eventText } from './language'
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import Spark from './Spark.vue'
@@ -9,6 +10,7 @@ import FullHealthCard from './FullHealthCard.vue'
 import Compare from './Compare.vue'
 import Guide from './DemoHome.vue'
 import Fleet from './Fleet.vue'
+import QualityWorkbench from './QualityWorkbench.vue'
 const DemoHome = __DEMO__ ? Guide : undefined
 const fullHealthShowing = ref(false)
 type Incident = { Node: string; Label: string; Start: number; Stop: number }
@@ -65,26 +67,40 @@ async function refreshExtra() {
     if(id===name.value) healthSummary.value=h.status==='fulfilled'?h.value:undefined
   }
 }
+const scrollHost=ref<HTMLElement>()
+function pageScroll(y:number){
+ window.scrollTo(0,scrollHost.value?.classList.contains('splitnav')?0:y)
+ scrollHost.value?.scrollTo(0,y)
+}
 function choose(id: string) {
   if (demo && location.hash !== '#single') location.hash = 'single'
   if (name.value === id) void home()
   name.value = id
   page.value = 'single'
-  window.scrollTo(0, 0)
+  pageScroll(0)
 }
 const healthScroll = ref(0)
 const healthSummary=ref<{State:string;Started:number;Ended:number;Configured:number;Done:number;Failed:number;Unconfirmed:number;Unexecuted:number}>()
-function openHealth() { healthScroll.value=window.scrollY; goto('health') }
-function backHealth() { goto('single'); requestAnimationFrame(()=>window.scrollTo(0,healthScroll.value)) }
+const healthOrigin=ref('single')
+const remoteHealth=computed(()=>!demo && current.value?.FullMode==='remote')
+const hubHealth=computed(()=>demo || current.value?.FullMode==='hub')
+function fleetHealth(id:string){
+  healthOrigin.value='fleet'
+  healthScroll.value=scrollHost.value?.scrollTop||0
+  name.value=id
+  goto('health')
+}
+function openHealth() { healthOrigin.value='single'; healthScroll.value=scrollHost.value?.scrollTop||window.scrollY; goto('health') }
+function backHealth() { goto(healthOrigin.value); requestAnimationFrame(()=>pageScroll(healthScroll.value)) }
 const level = ref(0)
 function scene() {
   const hash = location.hash.slice(1)
-  page.value = ['single', 'fleet', 'compare', 'routes', 'traffic', 'health'].includes(hash)
+  page.value = ['single', 'fleet', 'compare', 'routes', 'traffic', 'health', 'quality'].includes(hash)
     ? hash
     : 'guide'
   level.value = 0
   dialog.value?.close()
-  window.scrollTo(0, 0)
+  pageScroll(0)
 }
 function goto(p: string) {
   if (demo && location.hash !== '#' + p) {
@@ -92,7 +108,7 @@ function goto(p: string) {
     return
   }
   page.value = p
-  window.scrollTo(0, 0)
+  pageScroll(0)
   void refreshExtra()
 }
 const navItems = { fleet: tr('总览'), compare: tr('对比'), settings: tr('设置') }
@@ -200,7 +216,7 @@ async function live() {
   if (locked.value || busy || document.hidden) return
   busy = true
   try {
-    nodes.value = await json<NodeInfo[]>('/api/live')
+    nodes.value = (await json<NodeInfo[]>('/api/live'))
     disconnected.value = false
     if (!current.value) {
       const resume=demo ? null : sessionStorage.getItem('vpslens.healthNode')
@@ -248,7 +264,8 @@ const mode = ref(''),
 let homeSeq = 0
 const series = computed(() => overview.value?.Series ?? {})
 const u = computed(() => {
-  const data = current.value?.Usage ?? overview.value?.Usage
+  const raw = current.value?.Usage ?? overview.value?.Usage
+  const data=raw
   if (!demo || page.value !== 'traffic' || !data) return data
   const used = [375, 825, 1075][level.value] * 1e9
   return { ...data, Used: used, Upload: used * 0.72, Download: used * 0.28, Forecast: (used * 30) / 16 }
@@ -293,6 +310,11 @@ async function calibrate(clear = false) {
 function failure(k: string) {
   const a = series.value[k]
   return a?.Attempts ? Number(((100 * a.Failed) / a.Attempts).toFixed(2)) + '%' : '—'
+}
+function peakLabel(k:string){
+ const data=(series.value[k]?.Values??[]).filter((v):v is number=>v!=null).sort((a,b)=>a-b)
+ const hi=data[data.length-1]
+ return data.length>=3 && hi>300 && hi>data[Math.floor(data.length/2)]*1.5 ? t('峰值 ','Peak ')+Math.round(hi)+' ms':''
 }
 function isPort(k: string) {
   return k.startsWith('tcp/') && /本机|本地|local|port|端口|443/i.test(k)
@@ -387,6 +409,7 @@ function date(t: number) {
   return d.getUTCMonth() + 1 + tr(' 月 ') + d.getUTCDate() + tr(' 日')
 }
 function currentValue(k: string) {
+  if(isUp.value && (k==='mem'||k==='disk') && current.value?.Live?.[k]!=null) return val(current.value.Live[k],1)+'%'
   return show(isUp.value ? current.value?.Live?.[k] : null, k)
 }
 async function home() {
@@ -524,7 +547,7 @@ const detail = computed(() => hist.value?.Probe)
       </form>
     </section>
   </main>
-  <main v-else :class="{ multi: nodes.length > 1 }">
+  <main v-else ref="scrollHost" :class="{ 'fleet-three':page==='fleet' && nodes.length===3, multi: nodes.length > 1, splitnav: nodes.length>1 && ['fleet','single','compare','health'].includes(page) }">
     <header>
       <div class="logo">
         <img src="/icon.svg" alt="" width="31" height="31" />VPSLens<small v-if="demo" class="demo">{{
@@ -569,7 +592,11 @@ const detail = computed(() => hist.value?.Probe)
       >‹ {{ t('演示首页', 'All demos') }}</a
     >
     <DemoHome v-if="demo && page === 'guide'" />
-    <Health v-else-if="page === 'health'" :node="name" :nodes="nodes.map(n=>n.Name)" @back="backHealth" />
+    <template v-else-if="page === 'health'">
+      <div class="row health-top"><button class="link" @click="backHealth">{{t('‹ 返回','‹ Back')}}</button><b>{{name}}</b></div>
+      <FullHealthCard v-if="(hubHealth || remoteHealth) && !demo" :remote="remoteHealth" :key="name" :node-name="name" />
+      <Health :key="name" :node="name" :nodes="nodes.map(n=>n.Name)" @back="backHealth" />
+    </template>
     <Routes
       v-else-if="demo && page === 'routes'"
       :name="name"
@@ -577,7 +604,8 @@ const detail = computed(() => hist.value?.Probe)
       :running="false"
       :count="3"
     />
-    <Fleet v-else-if="page === 'fleet'" :nodes="nodes" @choose="choose" />
+    <template v-else-if="page === 'fleet'"><Fleet :nodes="nodes" @choose="choose" @health="fleetHealth" /><button class="link" @click="goto('quality')">{{t('网络质量 · 证据工作台 ›','Network quality · evidence ›')}}</button></template>
+    <template v-else-if="page === 'quality'"><button class="back link" @click="goto(nodes.length>1?'fleet':'single')">{{t('‹ 返回','‹ Back')}}</button><QualityWorkbench /></template>
     <Compare v-else-if="page === 'compare'" :nodes="nodes" />
     <template v-else>
       <button v-if="nodes.length > 1 && page !== 'traffic'" class="back link" @click="goto('fleet')">
@@ -620,13 +648,14 @@ const detail = computed(() => hist.value?.Probe)
                 {{ [current?.Region, name].filter(Boolean).join(' ') || tr('等待连接') }}
               </button>
             </h1>
-            <button v-if="nodes.length > 1 || current?.Role" @click="open('info')" class="pill">
+            <button v-if="nodes.length > 1 || current?.Role" @click="open('info')" class="pill" :class="{alternate:isBackup(current)}">
               {{ current?.Role || tr('主机信息 ›') }}
             </button>
           </div>
           <div class="meta" :class="{ bad: overdue != null && overdue <= 3 }">
             <span
               v-for="x in [
+                current?.Region,
                 current?.Price,
                 current?.Bandwidth,
                 expiry,
@@ -664,11 +693,11 @@ const detail = computed(() => hist.value?.Probe)
                 :aria-label="tr('本月流量')"
               ></progress>
               <div class="row sources" v-if="u">
-                <small v-if="u.Calibration"
+                <small :class="{gapnote:u.Gap}" v-if="u.Calibration"
                   >{{
-                    u.Gap ? t('采集中断过，请重新校准', 'Gap · recalibrate') : t('校准估算', 'Estimate')
+                    u.Gap ? t('采集有缺口', 'Data gap') : t('校准估算', 'Estimate')
                   }}
-                  · {{ stamp(u.Calibration.At) }}</small
+                  <template v-if="!u.Gap">· {{ stamp(u.Calibration.At) }}</template></small
                 >
                 <small v-else>{{
                   partial ? t('仅已采集时段', 'Partial records') : t('网卡统计', 'Interface')
@@ -695,6 +724,7 @@ const detail = computed(() => hist.value?.Probe)
                 >{{ currentValue(k).split(' ')[0]
                 }}<em v-if="k === 'tx' || k === 'rx'">{{ currentValue(k).split(' ')[1] }}</em></b
               >
+              <span class="gauge" v-if="k!=='tx' && k!=='rx'"><span :style="{width:Math.min(100,Math.max(0,isUp ? current?.Live?.[k]??0 : 0))+'%'}"></span></span>
             </button>
           </div>
         </section>
@@ -737,8 +767,8 @@ const detail = computed(() => hist.value?.Probe)
             <small v-else-if="series[k] && series[k].Attempts < 45"
               >{{ t('已采 ', '') }}{{ series[k].Attempts }}{{ t(' 次', ' checks') }}</small
             >
-            <Spark v-else :values="series[k]?.Values" :failures="series[k]?.Failures" />
-            <b :class="{ bad: fresh && current?.Probes?.[k] == null }"
+            <span v-else class="miniplot"><Spark :values="series[k]?.Values" :failures="series[k]?.Failures" /><small v-if="peakLabel(k)">{{peakLabel(k)}}</small></span>
+            <b :class="[fresh && !isPort(k) ? latency(current?.Probes?.[k]) : '',{ bad: fresh && current?.Probes?.[k] == null }]"
               >{{
                 !fresh
                   ? tr('已过期')
@@ -781,8 +811,9 @@ const detail = computed(() => hist.value?.Probe)
           :running="!!current?.Tracing"
           :count="current?.Info.TraceCount ?? 0"
         />
-        <FullHealthCard v-if="name && (demo || nodes.length === 1)" :node-name="name" @visible="fullHealthShowing = $event" />
-        <section v-if="!fullHealthShowing" class="card"><button class="link" @click="openHealth">{{ t('网络质量体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button>
+        <FullHealthCard v-if="name && (hubHealth || remoteHealth)" :remote="remoteHealth" :key="name" :node-name="name" @visible="fullHealthShowing = $event" />
+        <section v-if="hubHealth" class="card check-link"><button class="link" @click="goto('quality')">{{t('网络质量 · 证据工作台 ›','Network quality · evidence ›')}}</button></section>
+        <section v-if="!hubHealth || !fullHealthShowing || nodes.length>1" class="card check-link"><button class="link" @click="openHealth">{{ fullHealthShowing ? t('更多体检项目与专项报告 ›','More checks and reports ›') : t('网络体检 · 查看报告或选择项目 ›','Network health · reports and checks ›') }}</button>
         <p v-if="healthSummary?.State" role="status">{{ healthSummary.State==='running'?t('正在检测','Running')+' '+healthSummary.Done+'/'+healthSummary.Configured:stamp(healthSummary.Ended||healthSummary.Started) }}
         <template v-if="healthSummary.State!=='running'"> · {{t('失败','Failed')}} {{healthSummary.Failed}} · {{t('终点未确认','Unconfirmed')}} {{healthSummary.Unconfirmed}} · {{t('未测','Not run')}} {{healthSummary.Unexecuted}}</template></p></section></div>
     </template>
@@ -793,7 +824,11 @@ const detail = computed(() => hist.value?.Probe)
         :class="{ selected: page === k || (page === 'single' && k === 'fleet') }"
         @click="k === 'settings' ? open('settings') : goto(k)"
       >
-        {{ v }}
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path v-if="k==='fleet'" d="M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1"/>
+          <path v-else-if="k==='compare'" d="M4 20V9m8 11V4m8 16v-8"/>
+          <path v-else d="M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zM13 15h4v4h-4z"/>
+        </svg>{{ v }}
       </button>
     </div>
     <footer v-if="demo" style="padding: 18px 0 90px">
@@ -859,7 +894,7 @@ const detail = computed(() => hist.value?.Probe)
         </p>
         <p>{{ tr('目标、套餐、到期日由服务器本地配置管理。此页面只保存本机外观偏好。') }}</p>
         <div class="row">
-          <small>VPSLens 6.2.0</small
+          <small>VPSLens 6.6.0</small
           ><button class="link" v-if="!demo" @click="logout">{{ tr('退出登录') }}</button>
         </div>
         <p v-if="authError" class="bad">{{ authError }}</p>
@@ -896,7 +931,7 @@ const detail = computed(() => hist.value?.Probe)
           {{ t('实时速率', 'Live rate') }} <b>↑ {{ currentValue('tx') }}　↓ {{ currentValue('rx') }}</b>
         </div>
         <div v-if="u.Calibration" class="row">
-          {{ t('服务商读数', 'Provider reading') }} · {{ stamp(u.Calibration.At) }}
+          {{ t('服务商读数', 'Provider reading') }} <template v-if="!u.Gap">· {{ stamp(u.Calibration.At) }}</template>
           <b>{{ traffic(u.Calibration.Bytes) }}</b>
         </div>
         <form v-if="!demo && current?.Usage" class="cal" @submit.prevent="calibrate()">

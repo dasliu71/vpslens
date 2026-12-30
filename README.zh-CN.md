@@ -95,3 +95,18 @@ make
 ```
 
 欢迎中英文反馈。先看 [路线图](docs/roadmap.md) 和 [贡献说明](CONTRIBUTING.md)。报告问题只用模拟数据。项目代码采用 Apache-2.0 许可，第三方内容见 [NOTICE](NOTICE)。
+
+## 可选持续网络质量工作台（6.6）
+
+[配置、统计口径与限制](docs/quality.md) · [架构、发行与回退流程](docs/release-process.md)。本机独立采集器支持授权双栈 TCP/TLS、TCP MTR 回程、可选 Globalping 真实去程、RIPE RIS/RPKI、DROP 和 Tor 证据；公开版本不自带私人或未经授权的端点。外部缺测不替代为本机数据。远端完整体检通过独立节点身份、HTTPS 长轮询及本机私有策略。
+
+### 6.6 双端界面截图
+
+由隔离环境浏览器自动验收实拍，节点、指标和报告均为模拟数据，不代表真实网络结果。
+
+| 界面 | 手机端 | 电脑端 |
+|---|---|---|
+| 多机总览 | [390px](docs/v66-fleet-390.png) | [1366px](docs/v66-fleet-1366.png) |
+| 多机对比 | [390px](docs/v66-compare-390.png) | [1366px](docs/v66-compare-1366.png) |
+| 网络质量工作台 | [390px](docs/v66-quality-390.png) | [1366px](docs/v66-quality-1366.png) |
+
