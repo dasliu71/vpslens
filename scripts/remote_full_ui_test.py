@@ -5,6 +5,7 @@ synthetic; no WAN targets are contacted.
 """
 import argparse, json, pathlib, socket, subprocess, tempfile, time
 from playwright.sync_api import sync_playwright
+from urllib.parse import urlparse, parse_qs
 args=argparse.ArgumentParser(description=__doc__)
 args.add_argument('--binary', default='./vpslens', type=pathlib.Path)
 args.add_argument('--chromium', default=None)
@@ -38,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     if "history=1" in route.request.url:
                         route.fulfill(json=[{"ID":run["ID"],"Started":run["Started"],"Ended":run["Ended"],"State":"cancelled"}])
                         return
-                    data={"Ready":True,"Budget":10_000_000_000,**({"Run":run} if run else {})}
+                    data={"Ready":True,"InterfaceCeiling":64*1024*1024,**({"Run":run} if run else {})}
                     if "report=1" in route.request.url:
                         data["Comparison"]={"Available":False,"Reason":"current-incomplete"}
                         data["Evidence"]=[
@@ -74,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
             def fake_live(route):
                 route.fulfill(json=[dict(Name=n,Online=True,FullMode=m,Info={},Probes={},Live={},At=int(time.time())) for n,m in [('Example Hub','hub'),('Example West','remote')]])
             page.route("**/api/live",fake_live)
-            page.route("**/api/remote-full?node=Example West*",intercept)
+            page.route(lambda u: urlparse(u).path=="/api/remote-full" and parse_qs(urlparse(u).query).get("node")==["Example West"],intercept)
             page.route("**/api/health/full*",lambda route:route.fulfill(status=404))
             page.goto(host)
             page.locator("input[type=password]").fill(key.read_text().strip())

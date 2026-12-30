@@ -36,7 +36,8 @@ with sync_playwright() as p:
     for width in [320,375,390,430,840,1160,1366]:
         page.set_viewport_size({'width':width,'height':900})
         assert page.locator('.servers .server').count()==3
-        assert '🇯🇵' in page.locator('.servers .server').last.inner_text()
+        assert '🇯🇵' in page.locator('.servers .server',has_text='Example East').inner_text()
+        assert '🇺🇸' in page.locator('.servers .server',has_text='Example West').inner_text()
         assert page.locator('main').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1'),width
         assert page.locator('.node-actions button').evaluate_all('(es)=>es.every(e=>e.getBoundingClientRect().height>=43.9)'),width
         if width>=1160:
