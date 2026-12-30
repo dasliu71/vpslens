@@ -4,6 +4,7 @@ The peers advertise readiness but never claim a lease. No target is contacted.
 """
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import sqlite3
@@ -60,7 +61,7 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.locator("input[type=password]").fill(Path(work, "vpslens.db.key").read_text().strip())
         page.locator("form button").click()
         page.locator(".server", has_text=peers[0]).locator("button.node").click()
-        page.get_by_role("button", name="网络质量体检 · 查看报告或选择项目 ›").click()
+        page.get_by_role("button", name=re.compile(r"^(网络体检 · 查看报告或选择项目|更多体检项目与专项报告) ›$")).click()
         page.get_by_role("button", name="选择体检项目").click()
         page.get_by_label(peers[1], exact=True).check()
         requests = []
@@ -80,7 +81,7 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         assert len(requests)==3 and requests[2]["Batch"]==run["Batch"]
         assert requests[2]["Token"] in {x["Token"] for x in requests[:2]}
         page.reload()
-        page.get_by_role("heading", name="网络体检").wait_for()
+        page.get_by_role("heading", name="专项体检").wait_for()
         page.get_by_role("button", name="停止并保留").click()
         page.get_by_role("button", name="删除报告").click()
         page.get_by_role("button", name="确认删除").click()
@@ -112,7 +113,8 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.get_by_label("对比报告").select_option("original")
         assert "-6.0 ms" not in cell.inner_text()
         cell.click()
-        assert "已取消" in page.locator(".health aside h3").first.inner_text()
+        assert page.locator(".health section[aria-live] h3").first.is_visible()
+        assert "已取消" in page.locator(".health-report").inner_text()
         page.get_by_role("button",name="导出脱敏 JSON").click()
         preview=page.get_by_label("脱敏预览")
         snapshot=preview.input_value()
@@ -146,7 +148,7 @@ with tempfile.TemporaryDirectory() as work, sync_playwright() as p:
         page.route("**/api/health?node=fixture-hub&catalog=1",add_form_fields)
         page.get_by_role("button",name="‹ 返回").click()
         page.locator("h1 select").select_option(label="fixture-hub")
-        page.get_by_role("button",name="网络质量体检 · 查看报告或选择项目 ›").click()
+        page.get_by_role("button", name=re.compile(r"^(网络体检 · 查看报告或选择项目|更多体检项目与专项报告) ›$")).click()
         page.get_by_role("button", name="选择体检项目").click()
         page.get_by_label("回程路径").select_option("deep")
         page.get_by_label("synthetic-return").check()

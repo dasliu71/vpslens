@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for width in [320,375,390,430]:
                 page.set_viewport_size({"width":width,"height":844})
                 assert card.evaluate("(el) => el.scrollWidth <= el.clientWidth"), width
-                assert not page.get_by_text("网络质量体检 · 查看报告或选择项目").count(), width
+                assert not page.get_by_text("网络体检 · 查看报告或选择项目").count(), width
             card.get_by_role("button",name="开始完整体检").click()
             assert page.get_by_text("本次双向预算", exact=False).count() == 0
             assert page.get_by_role("button",name="返回",exact=True).evaluate("(el)=>el===document.activeElement")

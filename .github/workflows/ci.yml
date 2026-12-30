@@ -80,14 +80,14 @@ jobs:
           python3 -m venv out/venv
           out/venv/bin/pip install playwright==1.62.0
           out/venv/bin/playwright install --with-deps chromium
-          out/venv/bin/python ui_test.py
-          out/venv/bin/python scripts/demo_test.py
-          out/venv/bin/python scripts/health_browser_test.py
-          out/venv/bin/python scripts/health_demo_test.py
-          out/venv/bin/python scripts/full_health_ui_test.py
-          out/venv/bin/python scripts/remote_full_ui_test.py
-          out/venv/bin/python scripts/three_node_ui_test.py
-          out/venv/bin/python scripts/quality_ui_test.py --screenshots out/quality-screens
+          status=0
+          for test in ui_test.py scripts/demo_test.py scripts/health_browser_test.py scripts/health_demo_test.py scripts/full_health_ui_test.py scripts/remote_full_ui_test.py scripts/three_node_ui_test.py; do
+            echo "::group::$test"
+            out/venv/bin/python "$test" || status=1
+            echo "::endgroup::"
+          done
+          out/venv/bin/python scripts/quality_ui_test.py --screenshots out/quality-screens || status=1
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.arch == 'amd64'
         with:
