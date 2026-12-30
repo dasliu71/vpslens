@@ -101,3 +101,14 @@ make
 Issues and contributions are welcome in English and Chinese. Start with the [roadmap](docs/roadmap.md) and [contribution guide](CONTRIBUTING.md). Use synthetic data in reports.
 
 Apache-2.0 for project code. [Third-party notices](NOTICE) · [ASN data attribution](licenses/IPtoASN.txt).
+
+### 6.6 dashboard screenshots
+
+Captured from the isolated browser acceptance tests using only synthetic nodes and measurements. These illustrate the responsive dashboard, not actual network results.
+
+| View | Mobile | Desktop |
+|---|---|---|
+| Fleet | [390px](docs/v66-fleet-390.png) | [1366px](docs/v66-fleet-1366.png) |
+| Comparison | [390px](docs/v66-compare-390.png) | [1366px](docs/v66-compare-1366.png) |
+| Quality workbench | [390px](docs/v66-quality-390.png) | [1366px](docs/v66-quality-1366.png) |
+
